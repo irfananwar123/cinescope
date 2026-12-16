@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any
 
 from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 
 class MongoManager:
@@ -14,7 +15,12 @@ class MongoManager:
         uri = app.config["MONGO_URI"]
         self.client = MongoClient(uri, serverSelectionTimeoutMS=5000)
         self.db = self.client[app.config["MONGO_DB"]]
-        self._ensure_indexes()
+        try:
+            self._ensure_indexes()
+        except PyMongoError:
+            # The app remains available and routes return explicit database errors;
+            # deployment logs should be configured to report connection failures.
+            pass
 
     def _ensure_indexes(self):
         if self.db is None:
