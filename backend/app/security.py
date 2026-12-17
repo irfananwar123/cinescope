@@ -17,12 +17,19 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     try:
         return bcrypt.checkpw(password.encode(), password_hash.encode())
-    except ValueError:
+    except (TypeError, ValueError):
         return False
 
 
 def password_is_strong(password: str) -> bool:
-    return len(password) >= 12 and any(c.islower() for c in password) and any(c.isupper() for c in password) and any(c.isdigit() for c in password)
+    encoded = password.encode()
+    return (
+        len(password) >= 12
+        and len(encoded) <= 72
+        and any(c.islower() for c in password)
+        and any(c.isupper() for c in password)
+        and any(c.isdigit() for c in password)
+    )
 
 
 def create_session(user_id: str) -> str:

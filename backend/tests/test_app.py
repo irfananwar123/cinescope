@@ -218,6 +218,76 @@ def test_auth_me_unauthenticated(client):
     assert response.get_json()["csrfToken"]
 
 
+def test_login_with_valid_credentials(client, monkeypatch):
+    from app.database import mongo
+    from app.security import hash_password
+
+    csrf = client.get("/api/auth/me").get_json()["csrfToken"]
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "name": "Test User",
+        "email": "test@example.com",
+        "password_hash": hash_password("StrongPassword1"),
+    }
+
+    class FakeCollection:
+        def find_one(self, query):
+            if query.get("email") == user["email"]:
+                return user
+            return None
+
+        def insert_one(self, _document):
+            return SimpleNamespace(inserted_id="session-id")
+
+    monkeypatch.setattr(mongo, "collection", lambda _name: FakeCollection())
+
+    response = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "StrongPassword1"},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["user"]["email"] == user["email"]
+    assert response.get_json()["csrfToken"]
+
+
+def test_login_route_rate_limit(client, monkeypatch):
+    from app.database import mongo
+
+    remote = "192.0.2.44"
+    csrf = client.get(
+        "/api/auth/me",
+        environ_base={"REMOTE_ADDR": remote},
+    ).get_json()["csrfToken"]
+
+    class FakeUsers:
+        def find_one(self, _query):
+            return None
+
+    monkeypatch.setattr(mongo, "collection", lambda _name: FakeUsers())
+
+    responses = [
+        client.post(
+            "/api/auth/login",
+            json={"email": "missing@example.com", "password": "WrongPassword1"},
+            headers={"X-CSRF-Token": csrf},
+            environ_base={"REMOTE_ADDR": remote},
+        )
+        for _ in range(11)
+    ]
+
+    assert all(response.status_code == 401 for response in responses[:10])
+    assert responses[10].status_code == 429
+
+
+def test_password_strength_rejects_long_bcrypt_input():
+    from app.security import password_is_strong
+
+    assert password_is_strong("A1" + "a" * 70)
+    assert not password_is_strong("A1" + "a" * 71)
+
+
 def test_movie_details_uses_backend_configured_omdb_key(client, monkeypatch):
     from app.services import omdb
 

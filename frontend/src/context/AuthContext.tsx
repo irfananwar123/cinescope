@@ -2,7 +2,12 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { User } from '../types'
 import { me } from '../services/api'
 
-type AuthState = { user: User | null; loading: boolean; error: string; setUser: (user: User | null) => void }
+type AuthState = {
+  user: User | null
+  loading: boolean
+  error: string
+  setUser: (user: User | null) => void
+}
 const AuthContext = createContext<AuthState>({ user: null, loading: true, error: '', setUser: () => undefined })
 
 export function AuthProvider({ children }: { children: ReactNode }) {

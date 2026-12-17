@@ -1,6 +1,6 @@
-import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
-import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Bookmark, ChevronDown, Heart, Menu, Play, Plus, Search, Share2, UserRound, X } from 'lucide-react'
+import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Bookmark, Check, ChevronDown, Eye, EyeOff, Heart, LoaderCircle, Menu, Play, Plus, Search, Share2, UserRound, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { account, auth, getCurated, getMovie, searchMovies } from './services/api'
 import type { Movie } from './types'
@@ -303,15 +303,26 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const [confirmation, setConfirmation] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const { setUser } = useAuth()
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmation, setShowConfirmation] = useState(false)
+  const { setUser, loading: authLoading } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const state = location.state as { from?: string } | null
+  const passwordChecks = [
+    password.length >= 12,
+    /[a-z]/.test(password),
+    /[A-Z]/.test(password),
+    /\d/.test(password),
+  ]
+  const passwordScore = passwordChecks.filter(Boolean).length
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setLoading(true)
     try {
       const user = mode === 'login'
         ? await auth.login({ email, password })
         : await auth.register({ name, email, password, passwordConfirmation: confirmation })
-      setUser(user); navigate('/dashboard')
+      setUser(user); navigate(state?.from || '/dashboard', { replace: true })
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to continue') }
     finally { setLoading(false) }
   }
@@ -321,16 +332,47 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         <Link className="brand auth-brand" to="/"><span>CINE</span>SCOPE</Link>
         <h1>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
         <p>{mode === 'login' ? 'Continue building your personal watchlist.' : 'Save favourites and keep track of what you want to watch.'}</p>
-        {mode === 'register' && <label>Name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required /></label>}
-        <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></label>
-        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required /></label>
-        {mode === 'register' && <label>Confirm password<input type="password" value={confirmation} onChange={(e) => setConfirmation(e.target.value)} autoComplete="new-password" required /></label>}
+        {mode === 'register' && <label>Name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required autoFocus /></label>}
+        <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required autoFocus={mode === 'login'} /></label>
+        <label>Password
+          <span className="password-field">
+            <input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required />
+            <button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+          </span>
+        </label>
+        {mode === 'register' && <>
+          <div className="password-strength" aria-label={`Password strength ${passwordScore} of 4`}>
+            {[0, 1, 2, 3].map((part) => <span key={part} className={passwordScore > part ? 'filled' : ''} />)}
+          </div>
+          <div className="password-rules">
+            {[
+              ['12+ characters', passwordChecks[0]],
+              ['Lowercase', passwordChecks[1]],
+              ['Uppercase', passwordChecks[2]],
+              ['Number', passwordChecks[3]],
+            ].map(([label, valid]) => <span key={String(label)} className={valid ? 'valid' : ''}><Check size={13} /> {label}</span>)}
+          </div>
+          <label>Confirm password
+            <span className="password-field">
+              <input type={showConfirmation ? 'text' : 'password'} value={confirmation} onChange={(e) => setConfirmation(e.target.value)} autoComplete="new-password" required />
+              <button type="button" onClick={() => setShowConfirmation((visible) => !visible)} aria-label={showConfirmation ? 'Hide confirmation' : 'Show confirmation'}>{showConfirmation ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+            </span>
+          </label>
+        </>}
         {error && <div className="error-box">{error}</div>}
-        <button className="primary-button auth-submit" disabled={loading}>{loading ? 'Please wait...' : mode === 'login' ? 'Log in' : 'Create account'}</button>
+        <button className="primary-button auth-submit" disabled={loading || authLoading}>{loading ? <><LoaderCircle className="spin" size={18} /> Please wait...</> : authLoading ? 'Checking session...' : mode === 'login' ? 'Log in' : 'Create account'}</button>
         <p className="auth-switch">{mode === 'login' ? 'New to CineScope?' : 'Already have an account?' } <Link to={mode === 'login' ? '/register' : '/login'}>{mode === 'login' ? 'Join now' : 'Log in'}</Link></p>
       </form>
     </main>
   )
+}
+
+function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  const location = useLocation()
+  if (loading) return <main className="auth-loading"><LoaderCircle className="spin" size={30} /><span>Loading your account...</span></main>
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  return children
 }
 
 function Dashboard() {
@@ -416,7 +458,7 @@ function AppFrame() {
         <Route path="/movie/:slug" element={<MovieDetail />} />
         <Route path="/login" element={<AuthPage mode="login" />} />
         <Route path="/register" element={<AuthPage mode="register" />} />
-        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/about" element={<main className="inner-page info-page"><h1>About CineScope</h1><p>CineScope is a legal movie discovery platform for exploring films and series through the OMDb database.</p></main>} />
         <Route path="/privacy" element={<main className="inner-page info-page"><h1>Privacy</h1><p>Account data is stored in MongoDB. OMDb credentials remain on the backend.</p></main>} />
         <Route path="/terms" element={<main className="inner-page info-page"><h1>Terms</h1><p>CineScope provides discovery information only and does not offer piracy or unauthorised streaming.</p></main>} />

@@ -2,9 +2,11 @@ import re
 from datetime import datetime, timezone
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 from flask import Blueprint, jsonify, request, session
 
 from ..database import mongo
+from ..extensions import limiter
 from ..security import (
     clear_session,
     create_session,
@@ -29,6 +31,7 @@ def public_user(user):
 
 
 @auth_bp.post("/register")
+@limiter.limit("5 per minute", override_defaults=True)
 @csrf_required
 def register():
     data = request.get_json(silent=True) or {}
@@ -45,19 +48,23 @@ def register():
     if mongo.collection("users").find_one({"email": email}):
         return jsonify(error="An account already exists with this email"), 409
     now = datetime.now(timezone.utc)
-    result = mongo.collection("users").insert_one({
-        "name": name,
-        "email": email,
-        "password_hash": hash_password(password),
-        "created_at": now,
-        "updated_at": now,
-    })
+    try:
+        result = mongo.collection("users").insert_one({
+            "name": name,
+            "email": email,
+            "password_hash": hash_password(password),
+            "created_at": now,
+            "updated_at": now,
+        })
+    except DuplicateKeyError:
+        return jsonify(error="An account already exists with this email"), 409
     create_session(str(result.inserted_id))
     user = mongo.collection("users").find_one({"_id": result.inserted_id})
     return jsonify(user=public_user(user), csrfToken=session["csrf_token"]), 201
 
 
 @auth_bp.post("/login")
+@limiter.limit("10 per minute", override_defaults=True)
 @csrf_required
 def login():
     data = request.get_json(silent=True) or {}
