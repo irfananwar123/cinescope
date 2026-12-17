@@ -9,6 +9,9 @@ import './App.css'
 const posterUrl = (movie: Movie) =>
   movie.Poster && movie.Poster !== 'N/A' ? movie.Poster : '/poster-fallback.svg'
 
+const heroPosterUrl = (movie: Movie) =>
+  posterUrl(movie).replace(/_V1_SX\d+/, '_V1_SX3000')
+
 function Header() {
   const { user, setUser } = useAuth()
   const [open, setOpen] = useState(false)
@@ -161,7 +164,7 @@ function Home() {
     <main>
       {hero ? (
         <section className="hero">
-          <img className="hero-background" src={posterUrl(hero)} alt="" aria-hidden="true" loading="eager" fetchPriority="high" decoding="async" />
+          <img className="hero-background" src={heroPosterUrl(hero)} alt="" aria-hidden="true" loading="eager" fetchPriority="high" decoding="sync" />
           <div className="hero-content">
             <span className="eyebrow"><span className="eyebrow-mark">C</span> CURATED FEATURE</span>
             <h1>{hero.Title}</h1>

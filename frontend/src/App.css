@@ -185,7 +185,7 @@
   z-index: 1;
   pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(0,0,0,.96) 0%, rgba(0,0,0,.72) 38%, rgba(0,0,0,.18) 72%, rgba(0,0,0,.35)),
+    linear-gradient(90deg, rgba(0,0,0,.98) 0%, rgba(0,0,0,.88) 34%, rgba(0,0,0,.22) 55%, rgba(0,0,0,.04) 72%, rgba(0,0,0,.12)),
     linear-gradient(0deg, #141414 0%, transparent 30%);
 }
 
@@ -202,11 +202,13 @@
 .hero-background {
   position: absolute;
   z-index: 0;
-  inset: 0;
-  width: 100%;
+  inset: 0 0 0 auto;
+  width: 58%;
   height: 100%;
-  object-fit: cover;
-  object-position: center 25%;
+  object-fit: contain;
+  object-position: right center;
+  filter: contrast(1.04) saturate(1.08);
+  image-rendering: auto;
 }
 
 .hero-loading {
@@ -1066,10 +1068,15 @@ footer div > a:hover { color: #aaa; }
   }
   .hero::before {
     background:
-      linear-gradient(0deg, #141414 8%, rgba(0,0,0,.15) 65%, rgba(0,0,0,.52)),
-      linear-gradient(90deg, rgba(0,0,0,.55), transparent);
+      linear-gradient(0deg, #141414 4%, rgba(0,0,0,.06) 56%, rgba(0,0,0,.38)),
+      linear-gradient(90deg, rgba(0,0,0,.22), transparent);
   }
-  .hero-background { object-position: 65% center; }
+  .hero-background {
+    inset: 0;
+    width: 100%;
+    object-fit: contain;
+    object-position: center 22%;
+  }
   .hero-content {
     width: auto;
     margin: 80px 20px 0;
