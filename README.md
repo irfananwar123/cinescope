@@ -5,7 +5,7 @@ CineScope is a production-structured movie and television discovery application.
 ## Local setup
 
 ### Prerequisites
-- Node.js 20+
+- Node.js 22.12+ (CI uses 22.12.0; Vite 8 also accepts 20.19+)
 - Python 3.12+ recommended
 - MongoDB local server or MongoDB Atlas
 - OMDb API key
@@ -67,6 +67,8 @@ Movie detail and curated endpoints have individual limits of 600 requests per ho
 5. The application creates required indexes when it starts.
 
 ## Deployment
+
+For the GitHub Actions workflow that builds `frontend/dist` and uploads it to InfinityFree over FTPS, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). It lists the exact GitHub secrets/variables, the safe first-deployment procedure, and how to verify the existing Render service.
 
 ### Render backend
 1. Create a Render Web Service from the `backend` folder or repository.

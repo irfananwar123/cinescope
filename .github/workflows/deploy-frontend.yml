@@ -1,0 +1,257 @@
+name: Deploy frontend to InfinityFree
+
+# Configure the "production" environment with required reviewers BEFORE the
+# first run. That review gate prevents this workflow from overwriting the live
+# site until the configuration has been checked.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and check FTP changes without uploading (recommended for first run)'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+# Queue deployments instead of cancelling one mid-upload.
+concurrency:
+  group: deploy-frontend-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://moviees.free.je
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      # Vite 8 requires Node ^20.19.0 or >=22.12.0; pin the minimum supported
+      # Node 22 release used for production builds.
+      - name: Set up Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '22.12.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Validate deployment configuration
+        id: config
+        env:
+          API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_SERVER_DIR: ${{ vars.FTP_SERVER_DIR }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs')
+          const net = require('node:net')
+
+          const fail = (message) => {
+            console.error(`::error::${message}`)
+            process.exit(1)
+          }
+
+          const apiRaw = process.env.API_BASE_URL || ''
+          const api = apiRaw.trim()
+          if (!api) fail('GitHub variable VITE_API_BASE_URL is missing.')
+          if (apiRaw !== api) fail('VITE_API_BASE_URL contains leading or trailing whitespace.')
+
+          let parsed
+          try {
+            parsed = new URL(api)
+          } catch {
+            fail('VITE_API_BASE_URL must be an absolute HTTPS URL with no trailing slash.')
+          }
+          if (parsed.protocol !== 'https:') {
+            fail('VITE_API_BASE_URL must use https:// (plain HTTP is not allowed).')
+          }
+          if (parsed.username || parsed.password || parsed.port) {
+            fail('VITE_API_BASE_URL must not contain credentials or a port.')
+          }
+          if (api.endsWith('/') || parsed.pathname !== '/') {
+            fail('VITE_API_BASE_URL must be the backend base URL only, with no trailing slash or path.')
+          }
+          if (parsed.search || parsed.hash) {
+            fail('VITE_API_BASE_URL must not contain a query string or fragment.')
+          }
+
+          const host = parsed.hostname.toLowerCase()
+          if (host === 'localhost' || net.isIP(host) !== 0 || !host.includes('.')) {
+            fail('VITE_API_BASE_URL must use a real public backend hostname, not localhost or an IP address.')
+          }
+          if (host.startsWith('.') || host.endsWith('.') || host.includes('..') ||
+              !/^(?!-)[a-z0-9-]+(?:\.(?!-)[a-z0-9-]+)+$/.test(host)) {
+            fail('VITE_API_BASE_URL has an invalid hostname.')
+          }
+
+          const server = (process.env.FTP_SERVER || '').trim()
+          if (!server) fail('GitHub secret FTP_SERVER is missing.')
+          if (!/^[A-Za-z0-9.-]+$/.test(server) || server.includes('..')) {
+            fail('FTP_SERVER must be the FTP hostname only, with no scheme, path or spaces.')
+          }
+
+          if (!(process.env.FTP_USERNAME || '').trim()) {
+            fail('GitHub secret FTP_USERNAME is missing.')
+          }
+          if (!process.env.FTP_PASSWORD) {
+            fail('GitHub secret FTP_PASSWORD is missing.')
+          }
+
+          const dirRaw = process.env.FTP_SERVER_DIR || ''
+          const dir = dirRaw.trim()
+          if (!dir) fail('GitHub variable FTP_SERVER_DIR is missing.')
+          if (dirRaw !== dir) fail('FTP_SERVER_DIR contains leading or trailing whitespace.')
+          if (dir.includes('\\') || dir.includes('..') || /[*?]/.test(dir) || /[\r\n]/.test(dir)) {
+            fail('FTP_SERVER_DIR must be the exact remote directory shown by InfinityFree, using forward slashes.')
+          }
+
+          const serverDir = dir.endsWith('/') ? dir : `${dir}/`
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `server_dir=${serverDir}\n`)
+          console.log(`Backend base URL validated: ${parsed.origin}`)
+          console.log('FTP destination validated; credentials were not displayed.')
+          NODE
+
+      - name: Determine upload mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN_INPUT" == "true" ]]; then
+            echo "dry_run=true" >> "$GITHUB_OUTPUT"
+            echo "Mode: dry run (no FTP changes)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+            echo "Mode: live upload" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          set -euo pipefail
+          if [[ ! -f frontend/dist/index.html ]]; then
+            echo "::error::frontend/dist/index.html was not generated."
+            exit 1
+          fi
+          if [[ ! -d frontend/dist/assets ]]; then
+            echo "::error::frontend/dist/assets was not generated."
+            exit 1
+          fi
+          if ! find frontend/dist/assets -mindepth 1 -print -quit | grep -q .; then
+            echo "::error::frontend/dist/assets is empty."
+            exit 1
+          fi
+          if [[ ! -f frontend/dist/.htaccess ]]; then
+            echo "::error::frontend/dist/.htaccess is missing; React Router deep links would break."
+            exit 1
+          fi
+          forbidden=$(find frontend/dist -type f \( \
+            -name '.env' -o -name '.env.*' -o \
+            -name '*.ts' -o -name '*.tsx' -o -name '*.py' -o \
+            -name 'package.json' -o -name 'package-lock.json' \
+          \) -print)
+          if [[ -n "$forbidden" ]]; then
+            echo "::error::Refusing to upload source/environment files found in dist:"
+            echo "$forbidden"
+            exit 1
+          fi
+          echo "Build output verified: index.html, populated assets and .htaccess are present."
+
+      - name: Upload frontend/dist via FTPS
+        uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          security: strict
+          local-dir: frontend/dist/
+          server-dir: ${{ steps.config.outputs.server_dir }}
+          state-name: .cinescope-ftp-sync-state.json
+          dangerous-clean-slate: false
+          dry-run: ${{ steps.mode.outputs.dry_run }}
+          log-level: standard
+          timeout: 60000
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            **/.env
+            **/.env.*
+            **/*.ts
+            **/*.tsx
+            **/*.py
+            **/package.json
+            **/package-lock.json
+
+      - name: Report deployment result
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$JOB_STATUS" == "success" && "$DRY_RUN" == "true" ]]; then
+            {
+              echo "## CineScope frontend dry run succeeded"
+              echo
+              echo "The build and FTPS checks passed. No files were changed on InfinityFree."
+              echo
+              echo "- Site: https://moviees.free.je"
+              echo "- Commit: ${COMMIT}"
+              echo "- Run: ${RUN_URL}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$JOB_STATUS" == "success" ]]; then
+            {
+              echo "## CineScope frontend deployment succeeded"
+              echo
+              echo "The contents of frontend/dist were synced to InfinityFree over FTPS."
+              echo
+              echo "- Site: https://moviees.free.je"
+              echo "- Commit: ${COMMIT}"
+              echo "- Run: ${RUN_URL}"
+              echo
+              echo "Verify the site in a browser before treating this as a live fix."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## CineScope frontend deployment failed"
+              echo
+              echo "The production site was not updated by this run. Review the failed step above."
+              echo
+              echo "- Site: https://moviees.free.je"
+              echo "- Commit: ${COMMIT}"
+              echo "- Run: ${RUN_URL}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
