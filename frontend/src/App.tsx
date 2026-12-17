@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
-import { BrowserRouter, Link, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { Bookmark, Heart, Menu, Search, Share2, UserRound, X } from 'lucide-react'
+import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Bookmark, ChevronDown, Heart, Menu, Play, Plus, Search, Share2, UserRound, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { account, auth, getCurated, getMovie, searchMovies } from './services/api'
 import type { Movie } from './types'
@@ -13,7 +13,15 @@ function Header() {
   const { user, setUser } = useAuth()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [scrolled, setScrolled] = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
+  useEffect(() => {
+    const updateHeader = () => setScrolled(window.scrollY > 24)
+    updateHeader()
+    window.addEventListener('scroll', updateHeader, { passive: true })
+    return () => window.removeEventListener('scroll', updateHeader)
+  }, [])
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const value = query.trim()
@@ -24,12 +32,12 @@ function Header() {
     setUser(null)
   }
   return (
-    <header className="header">
+    <header className={scrolled ? 'header scrolled' : 'header'}>
       <Link className="brand" to="/" aria-label="CineScope home"><span>CINE</span>SCOPE</Link>
       <nav className={open ? 'nav open' : 'nav'} aria-label="Main navigation">
-        <Link to="/" onClick={() => setOpen(false)}>Home</Link>
-        <Link to="/search?type=movie" onClick={() => setOpen(false)}>Movies</Link>
-        <Link to="/search?type=series" onClick={() => setOpen(false)}>TV Series</Link>
+        <Link className={location.pathname === '/' ? 'active' : ''} to="/" onClick={() => setOpen(false)}>Home</Link>
+        <Link className={location.pathname === '/search' && location.search.includes('type=movie') ? 'active' : ''} to="/search?type=movie" onClick={() => setOpen(false)}>Movies</Link>
+        <Link className={location.pathname === '/search' && location.search.includes('type=series') ? 'active' : ''} to="/search?type=series" onClick={() => setOpen(false)}>TV Series</Link>
       </nav>
       <form className="searchbar" onSubmit={submit}>
         <Search size={17} />
@@ -68,6 +76,15 @@ const PosterCard = memo(function PosterCard({ movie, priority = false }: { movie
         />
         <div className="poster-shade" />
         {movie.imdbRating && <span className="rating">★ {movie.imdbRating}</span>}
+        <div className="poster-hover">
+          <div className="poster-hover-actions">
+            <span className="poster-action play" aria-hidden="true"><Play size={15} fill="currentColor" /></span>
+            <span className="poster-action" aria-hidden="true"><Plus size={16} /></span>
+            <span className="poster-action chevron" aria-hidden="true"><ChevronDown size={16} /></span>
+          </div>
+          <strong>{movie.Title}</strong>
+          <span>{movie.Year}{movie.Type ? ` · ${movie.Type === 'series' ? 'Series' : 'Movie'}` : ''}</span>
+        </div>
       </div>
       <h3>{movie.Title}</h3>
       <p>{movie.Year}{movie.Type ? ` · ${movie.Type === 'series' ? 'Series' : 'Movie'}` : ''}</p>
@@ -146,12 +163,13 @@ function Home() {
         <section className="hero">
           <img className="hero-background" src={posterUrl(hero)} alt="" aria-hidden="true" loading="eager" fetchPriority="high" decoding="async" />
           <div className="hero-content">
-            <span className="eyebrow">EDITOR'S CINEMATIC PICK</span>
+            <span className="eyebrow"><span className="eyebrow-mark">C</span> CURATED FEATURE</span>
             <h1>{hero.Title}</h1>
             <p className="hero-meta">{hero.Year} · {hero.Rated} · {hero.Runtime}</p>
             <p className="hero-plot">{hero.Plot}</p>
             <div className="hero-actions">
-              <Link className="primary-button" to={`/movie/${hero.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${hero.imdbID}`}>View details</Link>
+              <Link className="primary-button" to={`/movie/${hero.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${hero.imdbID}`}><Play size={18} fill="currentColor" /> View details</Link>
+              <Link className="secondary-button hero-more" to={`/movie/${hero.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${hero.imdbID}`}>More info <ChevronDown size={18} /></Link>
               {hero.imdbRating && <span className="hero-rating">★ <strong>{hero.imdbRating}</strong><small>IMDb</small></span>}
             </div>
           </div>
