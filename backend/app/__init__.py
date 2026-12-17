@@ -1,17 +1,17 @@
+import logging
 import os
 from datetime import timedelta
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
-from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
 
 from .database import mongo
+from .extensions import limiter
 from .routes.auth import auth_bp
 from .routes.movies import movies_bp
 from .routes.user import user_bp
 
-limiter = Limiter(key_func=get_remote_address, default_limits=["200 per hour"])
+logger = logging.getLogger(__name__)
 
 
 def create_app(test_config=None):
@@ -59,7 +59,12 @@ def create_app(test_config=None):
         return jsonify(error="Request is too large"), 413
 
     @app.errorhandler(429)
-    def rate_limited(_error):
+    def rate_limited(error):
+        logger.warning(
+            "CineScope request rate limit exceeded path=%s description=%s",
+            request.path,
+            error.description,
+        )
         return jsonify(error="Too many requests"), 429
 
     return app

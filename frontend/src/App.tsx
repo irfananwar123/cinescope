@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
 import { BrowserRouter, Link, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { Bookmark, Heart, Menu, Search, Share2, UserRound, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -53,13 +53,19 @@ function Header() {
   )
 }
 
-function PosterCard({ movie }: { movie: Movie }) {
+const PosterCard = memo(function PosterCard({ movie, priority = false }: { movie: Movie; priority?: boolean }) {
   const id = movie.imdbID || movie.imdbId
   if (!id) return null
   return (
     <Link className="poster-card" to={`/movie/${movie.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${id}`}>
       <div className="poster-wrap">
-        <img src={posterUrl(movie)} alt={`${movie.Title} poster`} loading="lazy" />
+        <img
+          src={posterUrl(movie)}
+          alt={`${movie.Title} poster`}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          decoding="async"
+        />
         <div className="poster-shade" />
         {movie.imdbRating && <span className="rating">★ {movie.imdbRating}</span>}
       </div>
@@ -67,32 +73,78 @@ function PosterCard({ movie }: { movie: Movie }) {
       <p>{movie.Year}{movie.Type ? ` · ${movie.Type === 'series' ? 'Series' : 'Movie'}` : ''}</p>
     </Link>
   )
-}
+})
 
-function MovieRow({ title, section, label }: { title: string; section: string; label?: string }) {
+const MovieRow = memo(function MovieRow({ title, section, label, priority = false }: {
+  title: string
+  section: string
+  label?: string
+  priority?: boolean
+}) {
+  const sectionRef = useRef<HTMLElement | null>(null)
   const [movies, setMovies] = useState<Movie[]>([])
+  const [shouldLoad, setShouldLoad] = useState(() => priority || !('IntersectionObserver' in window))
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [warning, setWarning] = useState('')
+
   useEffect(() => {
-    getCurated(section).then(setMovies).finally(() => setLoading(false))
-  }, [section])
+    if (priority || !('IntersectionObserver' in window)) return
+    const sectionElement = sectionRef.current
+    if (!sectionElement) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setShouldLoad(true)
+        observer.disconnect()
+      }
+    }, { rootMargin: '100px 0px' })
+    observer.observe(sectionElement)
+    return () => observer.disconnect()
+  }, [priority])
+
+  useEffect(() => {
+    if (!shouldLoad) return
+    let active = true
+    getCurated(section)
+      .then((result) => {
+        if (!active) return
+        setMovies(result.movies)
+        setWarning(result.warning || '')
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Unable to load curated titles')
+      })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [section, shouldLoad])
   return (
-    <section className="movie-section">
+    <section className="movie-section" ref={sectionRef}>
       <div className="section-heading"><div><h2>{title}</h2>{label && <span>{label}</span>}</div></div>
       <div className="poster-row">
-        {loading ? Array.from({ length: 6 }, (_, i) => <div className="poster-card skeleton" key={i}><div /><h3 /><p /></div>) :
-          movies.map((movie) => <PosterCard key={movie.imdbID} movie={movie} />)}
+        {loading || !shouldLoad ? Array.from({ length: 6 }, (_, i) => <div className="poster-card skeleton" key={i}><div /><h3 /><p /></div>) :
+          movies.length ? movies.map((movie, index) => <PosterCard key={movie.imdbID} movie={movie} priority={priority && index === 0} />) :
+            <p className={error ? 'error-box' : 'empty-state'}>{error || 'No curated titles are available right now.'}</p>}
       </div>
+      {warning && <p className="api-warning" role="status">{warning}</p>}
     </section>
   )
-}
+})
 
 function Home() {
   const [hero, setHero] = useState<Movie | null>(null)
-  useEffect(() => { getMovie('tt0468569').then(setHero).catch(() => undefined) }, [])
+  const [heroError, setHeroError] = useState('')
+  useEffect(() => {
+    let active = true
+    getMovie('tt0468569')
+      .then((movie) => { if (active) setHero(movie) })
+      .catch((cause: unknown) => { if (active) setHeroError(cause instanceof Error ? cause.message : 'Unable to load featured movie') })
+    return () => { active = false }
+  }, [])
   return (
     <main>
       {hero ? (
-        <section className="hero" style={{ backgroundImage: `linear-gradient(90deg, rgba(7,8,12,.98) 18%, rgba(7,8,12,.55) 60%, rgba(7,8,12,.15)), linear-gradient(0deg, #08090d 0%, transparent 35%), url(${posterUrl(hero).replace('300.jpg', '800.jpg')})` }}>
+        <section className="hero">
+          <img className="hero-background" src={posterUrl(hero)} alt="" aria-hidden="true" loading="eager" fetchPriority="high" decoding="async" />
           <div className="hero-content">
             <span className="eyebrow">EDITOR'S CINEMATIC PICK</span>
             <h1>{hero.Title}</h1>
@@ -104,18 +156,19 @@ function Home() {
             </div>
           </div>
         </section>
-      ) : <div className="hero hero-loading" />}
+      ) : heroError ? <div className="hero hero-error"><div className="hero-content"><p className="error-box">Featured movie unavailable: {heroError}</p></div></div> :
+        <div className="hero hero-loading" />}
       <div className="content">
-        <MovieRow title="Featured Picks" section="picks" label="Curated selection" />
-        <MovieRow title="Popular Movie Discoveries" section="featured" label="Curated selection" />
-        <MovieRow title="Top Rated" section="topRated" label="Curated selection" />
-        <MovieRow title="Recently Released" section="featured" label="Curated selection" />
-        <MovieRow title="Action" section="action" label="Curated selection" />
-        <MovieRow title="Comedy" section="comedy" label="Curated selection" />
-        <MovieRow title="Horror" section="horror" label="Curated selection" />
-        <MovieRow title="Thriller" section="thriller" label="Curated selection" />
-        <MovieRow title="Romance" section="romance" label="Curated selection" />
-        <MovieRow title="Science Fiction" section="scifi" label="Curated selection" />
+        <MovieRow title="Featured Picks" section="picks" label="Curated · not ranked" priority />
+        <MovieRow title="More to Discover" section="featured" label="Curated · not ranked" />
+        <MovieRow title="Selected Classics" section="topRated" label="Curated · not ranked" />
+        <MovieRow title="CineScope Spotlight" section="featured" label="Curated · not ranked" />
+        <MovieRow title="Action" section="action" label="Curated · not ranked" />
+        <MovieRow title="Comedy" section="comedy" label="Curated · not ranked" />
+        <MovieRow title="Horror" section="horror" label="Curated · not ranked" />
+        <MovieRow title="Thriller" section="thriller" label="Curated · not ranked" />
+        <MovieRow title="Romance" section="romance" label="Curated · not ranked" />
+        <MovieRow title="Science Fiction" section="scifi" label="Curated · not ranked" />
       </div>
     </main>
   )
@@ -127,23 +180,37 @@ function SearchPage() {
   const [type, setType] = useState(params.get('type') || '')
   const [year, setYear] = useState(params.get('year') || '')
   const [results, setResults] = useState<Movie[]>([])
-  const [total, setTotal] = useState('0')
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const requestId = useRef(0)
   const navigate = useNavigate()
-  const run = async (event?: FormEvent) => {
-    event?.preventDefault()
+  const runSearch = async (nextPage: number, append: boolean) => {
     if (!query.trim()) return
+    const currentRequest = ++requestId.current
     setLoading(true); setError('')
     navigate(`/search?q=${encodeURIComponent(query)}&type=${type}&year=${year}`)
     try {
-      const data = await searchMovies(query, year, type)
-      setResults(data.Search || []); setTotal(data.totalResults)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Search failed'); setResults([]) }
-    finally { setLoading(false) }
+      const data = await searchMovies(query, year, type, nextPage)
+      if (currentRequest !== requestId.current) return
+      setResults((current) => append ? [...current, ...(data.Search || [])] : data.Search || [])
+      setTotal(Number(data.totalResults) || 0)
+      setPage(nextPage)
+    } catch (cause) {
+      if (currentRequest !== requestId.current) return
+      setError(cause instanceof Error ? cause.message : 'Search failed')
+      if (!append) setResults([])
+    } finally {
+      if (currentRequest === requestId.current) setLoading(false)
+    }
+  }
+  const run = (event: FormEvent) => {
+    event.preventDefault()
+    void runSearch(1, false)
   }
   useEffect(() => {
-    if (query) run()
+    if (query) void runSearch(1, false)
   }, [])
   return (
     <main className="inner-page">
@@ -155,9 +222,10 @@ function SearchPage() {
         <button className="primary-button" type="submit">Search</button>
       </form>
       {error && <div className="error-box">{error}</div>}
-      {loading ? <div className="results-grid">{Array.from({ length: 10 }, (_, i) => <div className="skeleton-grid" key={i} />)}</div> :
+      {loading && !results.length ? <div className="results-grid">{Array.from({ length: 10 }, (_, i) => <div className="skeleton-grid" key={i} />)}</div> :
         results.length ? <><p className="result-count">{total} result(s)</p><div className="results-grid">{results.map((movie) => <PosterCard key={movie.imdbID} movie={movie} />)}</div></> :
         query ? <p className="empty-state">No matching titles found.</p> : null}
+      {results.length < total && results.length > 0 && <button className="secondary-button load-more" disabled={loading} onClick={() => void runSearch(page + 1, true)}>{loading ? 'Loading...' : 'Load more'}</button>}
     </main>
   )
 }
@@ -183,7 +251,7 @@ function MovieDetail() {
   return (
     <main className="detail-page" style={{ backgroundImage: `linear-gradient(90deg, rgba(7,8,12,.98) 5%, rgba(7,8,12,.82) 48%, rgba(7,8,12,.65)), url(${posterUrl(movie)})` }}>
       <div className="detail-grid">
-        <img className="detail-poster" src={posterUrl(movie)} alt={`${movie.Title} poster`} />
+        <img className="detail-poster" src={posterUrl(movie)} alt={`${movie.Title} poster`} loading="eager" fetchPriority="high" decoding="async" />
         <div className="detail-copy">
           <span className="eyebrow">{movie.Genre}</span>
           <h1>{movie.Title}</h1>
@@ -313,7 +381,17 @@ function NotFound() {
 function Layout() {
   return (
     <AuthProvider>
+      <AppFrame />
+    </AuthProvider>
+  )
+}
+
+function AppFrame() {
+  const { error: authError } = useAuth()
+  return (
+    <>
       <Header />
+      {authError && <div className="api-notice" role="status">Account status unavailable: {authError}</div>}
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/search" element={<SearchPage />} />
@@ -327,7 +405,7 @@ function Layout() {
         <Route path="*" element={<NotFound />} />
       </Routes>
       <Footer />
-    </AuthProvider>
+    </>
   )
 }
 

@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -6,11 +7,15 @@ from app import create_app
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    from app.database import mongo
+
+    monkeypatch.setattr(mongo, "init_app", lambda _app: None)
     app = create_app({
         "TESTING": True,
         "MONGO_URI": "mongodb://localhost:27017",
         "MONGO_DB": "cinescope_test",
+        "OMDB_API_KEY": "test-key-not-a-real-credential",
     })
     with app.test_client() as test_client:
         yield test_client
@@ -41,3 +46,386 @@ def test_movie_details(mock_details, client):
     response = client.get("/api/movies/tt0000001")
     assert response.status_code == 200
     assert response.get_json()["Title"] == "Test"
+
+
+@pytest.mark.parametrize("section", ["picks", "featured", "topRated"])
+@patch("app.routes.movies.get_curated_movies")
+def test_curated_sections(mock_curated, section, client):
+    mock_curated.return_value = {
+        "movies": [{"Title": "The Dark Knight", "imdbID": "tt0468569"}],
+        "warning": None,
+    }
+    response = client.get(f"/api/movies/curated?section={section}")
+    assert response.status_code == 200
+    assert response.get_json()["movies"][0]["imdbID"] == "tt0468569"
+    mock_curated.assert_called_once()
+
+
+def test_curated_section_cache_is_reused(monkeypatch):
+    from app.services import omdb
+
+    cache = {"curated_cache": {}, "curated_id_cache": {}}
+    fetches = []
+
+    def read_cache(collection, query, _name):
+        stored = cache[collection].get(query.get("section"))
+        if stored and stored["expires_at"] > query["expires_at"]["$gt"]:
+            return stored
+        return None
+
+    def write_cache(collection, _query, document, _name):
+        cache[collection][document["section"]] = document
+
+    def fetch_movie(imdb_id):
+        fetches.append(imdb_id)
+        return {"Title": "The Dark Knight", "imdbID": imdb_id}
+
+    monkeypatch.setattr(omdb, "_read_cache", read_cache)
+    monkeypatch.setattr(omdb, "_write_cache", write_cache)
+    monkeypatch.setattr(omdb, "get_movie", fetch_movie)
+
+    first = omdb.get_curated_movies("featured", ["tt0468569"])
+    second = omdb.get_curated_movies("featured", ["tt0468569"])
+
+    assert first["movies"] == second["movies"]
+    assert len(fetches) == 1
+    remaining = cache["curated_cache"]["featured"]["expires_at"] - datetime.now(timezone.utc)
+    assert timedelta(minutes=59) < remaining <= timedelta(hours=1)
+    assert cache["curated_id_cache"]["featured"]["ids"] == ["tt0468569"]
+
+
+def test_curated_fetch_concurrency_is_bounded(monkeypatch):
+    from threading import Lock
+    from time import sleep
+
+    from app.services import omdb
+
+    current = 0
+    maximum = 0
+    guard = Lock()
+
+    def read_cache(*_args):
+        return None
+
+    def write_cache(*_args):
+        return None
+
+    def fetch_movie(imdb_id):
+        nonlocal current, maximum
+        with guard:
+            current += 1
+            maximum = max(maximum, current)
+        sleep(0.02)
+        with guard:
+            current -= 1
+        return {"Title": imdb_id, "imdbID": imdb_id}
+
+    monkeypatch.setattr(omdb, "_read_cache", read_cache)
+    monkeypatch.setattr(omdb, "_write_cache", write_cache)
+    monkeypatch.setattr(omdb, "get_movie", fetch_movie)
+
+    result = omdb.get_curated_movies("test", [f"tt{index:07}" for index in range(10)])
+
+    assert len(result["movies"]) == 10
+    assert maximum <= omdb.CURATED_WORKERS
+
+
+def test_omdb_request_concurrency_is_bounded(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Lock
+    from time import sleep
+
+    from app.services import omdb
+
+    current = 0
+    maximum = 0
+    guard = Lock()
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"Response": "False", "Error": "Movie not found"}
+
+    def fake_get(*_args, **_kwargs):
+        nonlocal current, maximum
+        with guard:
+            current += 1
+            maximum = max(maximum, current)
+        sleep(0.02)
+        with guard:
+            current -= 1
+        return FakeResponse()
+
+    monkeypatch.setattr(omdb.requests, "get", fake_get)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        responses = list(executor.map(lambda _: omdb._request_omdb({}, "test"), range(8)))
+
+    assert len(responses) == 8
+    assert 1 < maximum <= omdb.OMDB_MAX_CONCURRENT_REQUESTS
+
+
+def test_auth_me_unauthenticated(client):
+    response = client.get("/api/auth/me")
+    assert response.status_code == 200
+    assert response.get_json()["user"] is None
+    assert response.get_json()["csrfToken"]
+
+
+def test_movie_details_uses_backend_configured_omdb_key(client, monkeypatch):
+    from app.services import omdb
+
+    class FakeCollection:
+        def find_one(self, _query):
+            return None
+
+        def update_one(self, *_args, **_kwargs):
+            return None
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "Response": "True",
+                "Title": "The Dark Knight",
+                "Year": "2008",
+                "Poster": "https://example.test/poster.jpg",
+                "imdbID": "tt0468569",
+                "imdbRating": "9.0",
+            }
+
+    requested = {}
+
+    def fake_get(_url, params, timeout):
+        requested.update(params)
+        assert timeout == (3.05, 8)
+        return FakeResponse()
+
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: FakeCollection())
+    monkeypatch.setattr(omdb.requests, "get", fake_get)
+
+    response = client.get("/api/movies/tt0468569")
+    assert response.status_code == 200
+    assert response.get_json()["Title"] == "The Dark Knight"
+    assert requested["apikey"] == "test-key-not-a-real-credential"
+    assert "apikey" not in response.get_data(as_text=True)
+
+
+def test_movie_details_cache_prevents_repeated_omdb_requests(client, monkeypatch):
+    from app.services import omdb
+
+    class MovieCache:
+        rows = {}
+
+        def find_one(self, query):
+            movie = self.rows.get(query["imdb_id"])
+            if movie and movie["expires_at"] > query["expires_at"]["$gt"]:
+                return movie
+            return None
+
+        def update_one(self, query, update, upsert):
+            assert upsert
+            self.rows[query["imdb_id"]] = update["$set"]
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "Response": "True",
+                "Title": "The Dark Knight",
+                "imdbID": "tt0468569",
+                "Poster": "https://example.test/poster.jpg",
+            }
+
+    cache = MovieCache()
+    requests = []
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: cache)
+    monkeypatch.setattr(
+        omdb.requests,
+        "get",
+        lambda *_args, **_kwargs: (requests.append("omdb") or FakeResponse()),
+    )
+
+    first = client.get("/api/movies/tt0468569")
+    second = client.get("/api/movies/tt0468569")
+
+    assert first.status_code == second.status_code == 200
+    assert first.get_json()["Title"] == second.get_json()["Title"] == "The Dark Knight"
+    assert len(requests) == 1
+    remaining = cache.rows["tt0468569"]["expires_at"] - datetime.now(timezone.utc)
+    assert timedelta(hours=5, minutes=59) < remaining <= timedelta(hours=6)
+
+
+def test_simultaneous_requests_for_same_movie_share_one_omdb_call(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from time import sleep
+
+    from app.services import omdb
+
+    class MovieCache:
+        row = None
+
+        def find_one(self, query):
+            if self.row and self.row["expires_at"] > query["expires_at"]["$gt"]:
+                return self.row
+            return None
+
+        def update_one(self, _query, update, upsert):
+            assert upsert
+            self.row = update["$set"]
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "Response": "True",
+                "Title": "The Dark Knight",
+                "imdbID": "tt0468569",
+            }
+
+    cache = MovieCache()
+    requests_made = []
+
+    def fake_get(*_args, **_kwargs):
+        requests_made.append("omdb")
+        sleep(0.03)
+        return FakeResponse()
+
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: cache)
+    monkeypatch.setattr(omdb.requests, "get", fake_get)
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        movies = list(executor.map(lambda _: omdb._get_movie("tt0468569", "test-key"), range(6)))
+
+    assert all(movie["Title"] == "The Dark Knight" for movie in movies)
+    assert len(requests_made) == 1
+
+
+def test_movie_details_without_key_returns_configuration_error(client, monkeypatch):
+    from app.services import omdb
+
+    class FakeCollection:
+        def find_one(self, _query):
+            return None
+
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: FakeCollection())
+    client.application.config["OMDB_API_KEY"] = ""
+
+    response = client.get("/api/movies/tt0468569")
+    assert response.status_code == 503
+    assert response.get_json()["error"] == "OMDb API key is not configured"
+
+
+def test_invalid_omdb_key_is_reported_without_echoing_key(client, monkeypatch):
+    from app.services import omdb
+
+    class FakeCollection:
+        def find_one(self, _query):
+            return None
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"Response": "False", "Error": "Invalid API key!"}
+
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: FakeCollection())
+    monkeypatch.setattr(omdb.requests, "get", lambda *_args, **_kwargs: FakeResponse())
+
+    response = client.get("/api/movies/tt0468569")
+    assert response.status_code == 502
+    assert response.get_json()["error"] == "The OMDb API key is invalid"
+    assert "test-key-not-a-real-credential" not in response.get_data(as_text=True)
+
+
+def test_omdb_timeout_returns_safe_gateway_error(client, monkeypatch):
+    from app.services import omdb
+
+    class FakeCollection:
+        def find_one(self, _query):
+            return None
+
+    def timeout(*_args, **_kwargs):
+        raise omdb.requests.Timeout()
+
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: FakeCollection())
+    monkeypatch.setattr(omdb.requests, "get", timeout)
+
+    response = client.get("/api/movies/tt0468569")
+
+    assert response.status_code == 504
+    assert response.get_json()["error"] == "OMDb timed out"
+
+
+def test_movie_detail_route_limit_overrides_global_hourly_limit(client, monkeypatch):
+    from app.routes import movies
+
+    monkeypatch.setattr(
+        movies,
+        "get_movie",
+        lambda imdb_id: {"Title": "The Dark Knight", "imdbID": imdb_id},
+    )
+
+    responses = [client.get("/api/movies/tt0468569") for _ in range(201)]
+
+    assert all(response.status_code == 200 for response in responses)
+
+
+def test_default_rate_limit_remains_enabled(client):
+    responses = [client.get("/api/health") for _ in range(201)]
+
+    assert all(response.status_code == 200 for response in responses[:200])
+    assert responses[200].status_code == 429
+    assert responses[200].get_json()["error"] == "Too many requests"
+
+
+def test_upstream_rate_limit_is_cached_for_retry_after(client, monkeypatch):
+    from app.services import omdb
+
+    class MovieCache:
+        row = None
+
+        def find_one(self, query):
+            if self.row and self.row["expires_at"] > query["expires_at"]["$gt"]:
+                return self.row
+            return None
+
+        def update_one(self, _query, update, upsert):
+            assert upsert
+            self.row = update["$set"]
+
+    class RateLimitedResponse:
+        status_code = 429
+        headers = {"Retry-After": "120"}
+
+        def raise_for_status(self):
+            error = omdb.requests.HTTPError("upstream rate limited")
+            error.response = self
+            raise error
+
+    cache = MovieCache()
+    requests_made = []
+    monkeypatch.setattr(omdb.mongo, "collection", lambda _name: cache)
+    monkeypatch.setattr(
+        omdb.requests,
+        "get",
+        lambda *_args, **_kwargs: (requests_made.append("omdb") or RateLimitedResponse()),
+    )
+
+    first = client.get("/api/movies/tt0468569")
+    second = client.get("/api/movies/tt0468569")
+
+    assert first.status_code == second.status_code == 429
+    assert first.get_json()["error"] == "The OMDb request limit was reached"
+    assert len(requests_made) == 1
+    remaining = cache.row["expires_at"] - datetime.now(timezone.utc)
+    assert timedelta(seconds=119) < remaining <= timedelta(seconds=120)

@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request
 
-from ..services.omdb import OMDbError, get_movie, search_movies
+from ..extensions import limiter
+from ..services.omdb import OMDbError, get_curated_movies, get_movie, search_movies
 
 movies_bp = Blueprint("movies", __name__)
 
@@ -19,6 +20,7 @@ CURATED = {
 
 
 @movies_bp.get("/search")
+@limiter.limit("60 per minute", override_defaults=True)
 def search():
     try:
         data = search_movies(
@@ -35,6 +37,7 @@ def search():
 
 
 @movies_bp.get("/<imdb_id>")
+@limiter.limit("600 per hour", override_defaults=True)
 def details(imdb_id):
     try:
         return jsonify(get_movie(imdb_id))
@@ -43,8 +46,12 @@ def details(imdb_id):
 
 
 @movies_bp.get("/curated")
+@limiter.limit("600 per hour", override_defaults=True)
 def curated():
     section = request.args.get("section", "")
     if section not in CURATED:
         return jsonify(error="Unknown curated section"), 400
-    return jsonify(ids=CURATED[section])
+    try:
+        return jsonify(get_curated_movies(section, CURATED[section]))
+    except OMDbError as error:
+        return jsonify(error=error.message), error.status

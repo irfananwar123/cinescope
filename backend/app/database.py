@@ -1,9 +1,10 @@
-import os
-from datetime import datetime
-from typing import Any
+import logging
 
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
+
+
+logger = logging.getLogger(__name__)
 
 
 class MongoManager:
@@ -17,10 +18,8 @@ class MongoManager:
         self.db = self.client[app.config["MONGO_DB"]]
         try:
             self._ensure_indexes()
-        except PyMongoError:
-            # The app remains available and routes return explicit database errors;
-            # deployment logs should be configured to report connection failures.
-            pass
+        except PyMongoError as error:
+            logger.warning("MongoDB index initialization failed (%s)", type(error).__name__)
 
     def _ensure_indexes(self):
         if self.db is None:
@@ -33,6 +32,12 @@ class MongoManager:
         self.db.viewing_history.create_index([("user_id", 1), ("viewed_at", -1)])
         self.db.movie_cache.create_index("imdb_id", unique=True)
         self.db.movie_cache.create_index("expires_at", expireAfterSeconds=0)
+        self.db.curated_id_cache.create_index("section", unique=True)
+        self.db.curated_id_cache.create_index("expires_at", expireAfterSeconds=0)
+        self.db.curated_cache.create_index("section", unique=True)
+        self.db.curated_cache.create_index("expires_at", expireAfterSeconds=0)
+        self.db.search_cache.create_index("cache_key", unique=True)
+        self.db.search_cache.create_index("expires_at", expireAfterSeconds=0)
 
     def collection(self, name: str):
         if self.db is None:
