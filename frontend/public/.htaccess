@@ -1,0 +1,9 @@
+# InfinityFree has no server-side routing layer, so send unknown paths to the
+# Vite SPA entry point. Real files (assets, favicon, sitemap, etc.) are served
+# normally; API calls go directly to the Render backend.
+RewriteEngine On
+RewriteBase /
+RewriteRule ^index\.html$ - [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule . /index.html [L]

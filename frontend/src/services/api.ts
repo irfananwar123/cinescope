@@ -1,5 +1,25 @@
 import type { Movie, User } from '../types'
 
+/**
+ * Cloudflare Pages Functions are not available on InfinityFree, so the browser
+ * calls the Render backend directly. VITE_API_BASE_URL is baked in at build
+ * time. An empty value is only valid in development, where Vite proxies /api
+ * to the local Flask server.
+ */
+const API_BASE_URL = import.meta.env.PROD
+  ? (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
+  : ''
+
+if (import.meta.env.PROD && !API_BASE_URL) {
+  console.error(
+    'CineScope: VITE_API_BASE_URL is missing. Set it to the Render backend URL before building for InfinityFree.',
+  )
+}
+
+function apiUrl(path: string) {
+  return `${API_BASE_URL}${path}`
+}
+
 let csrfToken = ''
 let authMeRequest: Promise<User | null> | null = null
 const movieRequests = new Map<string, { expiresAt: number; promise: Promise<Movie> }>()
@@ -46,18 +66,45 @@ function failureCooldown(error: unknown) {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = options.method?.toUpperCase() ?? 'GET'
   const headers = new Headers(options.headers)
-  headers.set('Content-Type', 'application/json')
-  if (options.method && options.method !== 'GET' && csrfToken) {
+  // Only send a JSON content type when there is a body, so GET requests stay
+  // simple requests and do not need a CORS preflight.
+  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+  if (method !== 'GET' && method !== 'HEAD' && csrfToken) {
     headers.set('X-CSRF-Token', csrfToken)
   }
-  const response = await fetch(path, { ...options, headers, credentials: 'include' })
-  const data = await response.json().catch(() => ({ error: `Request failed (${response.status})` }))
+
+  let response: Response
+  try {
+    response = await fetch(apiUrl(path), { ...options, headers, credentials: 'include' })
+  } catch {
+    throw new ApiError('Unable to reach the CineScope API. Check the backend URL and CORS settings.', 0)
+  }
+
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  const isJson = contentType.includes('application/json')
+  const data: unknown = isJson ? await response.json().catch(() => null) : null
+
   if (!response.ok) {
+    const serverMessage = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+      ? data.error
+      : ''
     const message = response.status === 429
       ? 'The movie service is temporarily rate-limited. Please wait a moment before trying again.'
-      : data.error || `Request failed (${response.status})`
+      : serverMessage || (isJson
+        ? `Request failed (${response.status})`
+        : `Request failed (${response.status}) - the API returned ${contentType || 'a non-JSON response'}. Check VITE_API_BASE_URL.`)
     throw new ApiError(message, response.status)
+  }
+
+  // A 200 HTML page (for example InfinityFree's static host or anti-bot
+  // challenge) must never be treated as a successful API response.
+  if (!isJson || data === null) {
+    throw new ApiError(
+      `Expected a JSON response from the CineScope API but received ${contentType || 'no content type'}. Check VITE_API_BASE_URL.`,
+      response.status,
+    )
   }
   return data as T
 }

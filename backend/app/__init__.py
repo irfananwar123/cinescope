@@ -13,19 +13,40 @@ from .routes.user import user_bp
 
 logger = logging.getLogger(__name__)
 
+# These origins are always allowed: local Vite development and the current
+# production frontend. FRONTEND_ORIGIN may add more origins (for example an
+# older Cloudflare Pages URL) but never removes these, so a stale deployment
+# environment variable cannot lock the frontend out.
+DEFAULT_FRONTEND_ORIGINS = ("http://localhost:5173", "https://moviees.free.je")
+
+
+def _frontend_origins():
+    configured = os.getenv("FRONTEND_ORIGIN", "")
+    origins = list(DEFAULT_FRONTEND_ORIGINS)
+    for origin in configured.split(","):
+        origin = origin.strip().rstrip("/")
+        if origin and origin not in origins:
+            origins.append(origin)
+    return origins
+
 
 def create_app(test_config=None):
     app = Flask(__name__)
+    frontend_origins = _frontend_origins()
+    cookie_secure = os.getenv("COOKIE_SECURE", "false").lower() == "true"
     app.config.update(
         SECRET_KEY=os.getenv("SECRET_KEY", "development-only-change-me"),
         MONGO_URI=os.getenv("MONGO_URI", "mongodb://localhost:27017"),
         MONGO_DB=os.getenv("MONGO_DB", "cinescope"),
         OMDB_API_KEY=os.getenv("OMDB_API_KEY", ""),
-        FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173"),
-        COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        FRONTEND_ORIGIN=frontend_origins,
+        COOKIE_SECURE=cookie_secure,
         SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Strict",
-        SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        # The browser calls Render from moviees.free.je, which is a different
+        # site. Cookies must be SameSite=None; Secure for that request to carry
+        # the session. Local HTTP development keeps the stricter Lax default.
+        SESSION_COOKIE_SAMESITE="None" if cookie_secure else "Lax",
+        SESSION_COOKIE_SECURE=cookie_secure,
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
         MAX_CONTENT_LENGTH=16 * 1024,
     )

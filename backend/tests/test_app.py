@@ -543,3 +543,79 @@ def test_upstream_rate_limit_is_cached_for_retry_after(client, monkeypatch):
     assert len(requests_made) == 1
     remaining = cache.row["expires_at"] - datetime.now(timezone.utc)
     assert timedelta(seconds=119) < remaining <= timedelta(seconds=120)
+
+
+def _cors_app(monkeypatch, **environment):
+    from app import create_app
+    from app.database import mongo
+
+    monkeypatch.setattr(mongo, "init_app", lambda _app: None)
+    for key in ("FRONTEND_ORIGIN", "COOKIE_SECURE"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in environment.items():
+        monkeypatch.setenv(key, value)
+    return create_app({"TESTING": True})
+
+
+def test_cors_always_allows_production_and_development_origins(monkeypatch):
+    app = _cors_app(monkeypatch)
+    origins = app.config["FRONTEND_ORIGIN"]
+    assert "https://moviees.free.je" in origins
+    assert "http://localhost:5173" in origins
+    assert "*" not in origins
+
+    client = app.test_client()
+    for origin in origins:
+        response = client.get("/api/health", headers={"Origin": origin})
+        assert response.headers.get("Access-Control-Allow-Origin") == origin
+        assert response.headers.get("Access-Control-Allow-Credentials") == "true"
+    rejected = client.get("/api/health", headers={"Origin": "https://untrusted.example"})
+    assert "Access-Control-Allow-Origin" not in rejected.headers
+
+
+def test_cors_adds_configured_origins_without_removing_defaults(monkeypatch):
+    app = _cors_app(monkeypatch, FRONTEND_ORIGIN="https://old-pages.example.pages.dev")
+    origins = app.config["FRONTEND_ORIGIN"]
+    assert "https://moviees.free.je" in origins
+    assert "http://localhost:5173" in origins
+    assert "https://old-pages.example.pages.dev" in origins
+    assert "*" not in origins
+
+
+def test_options_preflight_succeeds_for_every_api_endpoint(monkeypatch):
+    app = _cors_app(monkeypatch)
+    client = app.test_client()
+    checked = 0
+    for rule in app.url_map.iter_rules():
+        if not rule.rule.startswith("/api/"):
+            continue
+        path = rule.rule.replace("<imdb_id>", "tt0468569")
+        methods = sorted(rule.methods - {"OPTIONS", "HEAD"})
+        for method in methods:
+            response = client.open(
+                path,
+                method="OPTIONS",
+                headers={
+                    "Origin": "https://moviees.free.je",
+                    "Access-Control-Request-Method": method,
+                    "Access-Control-Request-Headers": "content-type, x-csrf-token",
+                },
+            )
+            assert response.status_code == 200, (path, method, response.status_code)
+            assert response.headers.get("Access-Control-Allow-Origin") == "https://moviees.free.je"
+            assert response.headers.get("Access-Control-Allow-Credentials") == "true"
+            assert method in response.headers.get("Access-Control-Allow-Methods", "")
+            assert "x-csrf-token" in response.headers.get("Access-Control-Allow-Headers", "").lower()
+            checked += 1
+    assert checked > 0
+
+
+def test_cross_site_cookie_flags(monkeypatch):
+    production = _cors_app(monkeypatch, COOKIE_SECURE="true")
+    assert production.config["SESSION_COOKIE_SAMESITE"] == "None"
+    assert production.config["SESSION_COOKIE_SECURE"] is True
+    assert production.config["SESSION_COOKIE_HTTPONLY"] is True
+
+    development = _cors_app(monkeypatch, COOKIE_SECURE="false")
+    assert development.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+    assert development.config["SESSION_COOKIE_SECURE"] is False
