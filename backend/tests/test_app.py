@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import logging
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -30,6 +32,48 @@ def test_health(client):
 def test_security_headers(client):
     response = client.get("/api/health")
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_mongo_index_failure_diagnostic_logging(monkeypatch, caplog):
+    from pymongo.errors import OperationFailure
+
+    from app import database
+
+    class FakeClient:
+        def __getitem__(self, _database_name):
+            return object()
+
+    manager = database.MongoManager()
+    monkeypatch.setattr(database, "MongoClient", lambda *_args, **_kwargs: FakeClient())
+    monkeypatch.setattr(
+        manager,
+        "_ensure_indexes",
+        lambda: (_ for _ in ()).throw(
+            OperationFailure(
+                "not authorized; mongodb://user:secret@host/cinescope "
+                "api_key=top-secret"
+            )
+        ),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        manager.init_app(
+            SimpleNamespace(
+                config={
+                    "MONGO_URI": "mongodb://user:secret@host/cinescope",
+                    "MONGO_DB": "cinescope",
+                }
+            )
+        )
+
+    log = caplog.text
+    assert "stage=index_initialization" in log
+    assert "exception_class=OperationFailure" in log
+    assert "exception_message=not authorized" in log
+    assert "REDACTED_MONGO_URI" in log
+    assert "secret" not in log
+    assert "top-secret" not in log
+    assert "mongodb://user" not in log
 
 
 @patch("app.routes.movies.search_movies")

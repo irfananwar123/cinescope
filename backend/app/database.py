@@ -1,10 +1,27 @@
 import logging
+import re
 
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_exception_message(error):
+    message = str(error)
+    message = re.sub(
+        r"mongodb(?:\+srv)?://[^\s]+",
+        "[REDACTED_MONGO_URI]",
+        message,
+        flags=re.IGNORECASE,
+    )
+    message = re.sub(
+        r"(?i)(password|api[_-]?key|secret|token|credential)(\s*[=:]\s*)([^\s,;]+)",
+        r"\1\2[REDACTED]",
+        message,
+    )
+    return " ".join(message.split())
 
 
 class MongoManager:
@@ -19,7 +36,12 @@ class MongoManager:
         try:
             self._ensure_indexes()
         except PyMongoError as error:
-            logger.warning("MongoDB index initialization failed (%s)", type(error).__name__)
+            logger.warning(
+                "MongoDB index initialization failed "
+                "stage=index_initialization exception_class=%s exception_message=%s",
+                type(error).__name__,
+                _safe_exception_message(error),
+            )
 
     def _ensure_indexes(self):
         if self.db is None:
