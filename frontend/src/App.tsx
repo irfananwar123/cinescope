@@ -12,6 +12,14 @@ const posterUrl = (movie: Movie) =>
 const heroPosterUrl = (movie: Movie) =>
   posterUrl(movie).replace(/_V1_SX\d+/, '_V1_SX3000')
 
+function Brand({ className = 'brand' }: { className?: string }) {
+  return (
+    <Link className={className} to="/" aria-label="CineScope home">
+      <img className="brand-logo" src="/logo.svg" alt="" />
+    </Link>
+  )
+}
+
 function Header() {
   const { user, setUser } = useAuth()
   const [open, setOpen] = useState(false)
@@ -36,7 +44,7 @@ function Header() {
   }
   return (
     <header className={scrolled ? 'header scrolled' : 'header'}>
-      <Link className="brand" to="/" aria-label="CineScope home"><span>CINE</span>SCOPE</Link>
+      <Brand />
       <nav className={open ? 'nav open' : 'nav'} aria-label="Main navigation">
         <Link className={location.pathname === '/' ? 'active' : ''} to="/" onClick={() => setOpen(false)}>Home</Link>
         <Link className={location.pathname === '/search' && location.search.includes('type=movie') ? 'active' : ''} to="/search?type=movie" onClick={() => setOpen(false)}>Movies</Link>
@@ -94,6 +102,37 @@ const PosterCard = memo(function PosterCard({ movie, priority = false }: { movie
     </Link>
   )
 })
+
+const BROWSE_TAGS = [
+  { label: 'Editors’ picks', section: 'picks' },
+  { label: 'Action', section: 'action' },
+  { label: 'Comedy', section: 'comedy' },
+  { label: 'Horror', section: 'horror' },
+  { label: 'Thriller', section: 'thriller' },
+  { label: 'Romance', section: 'romance' },
+  { label: 'Sci-Fi', section: 'scifi' },
+  { label: 'Top rated', section: 'topRated' },
+] as const
+
+function TagRail({ compact = false }: { compact?: boolean }) {
+  return (
+    <section className={compact ? 'tag-rail compact' : 'tag-rail'} aria-label="Browse by tag">
+      <div className="section-heading">
+        <div>
+          <h2>{compact ? 'Popular tags' : 'Explore by mood'}</h2>
+          <span>One-click curated collections</span>
+        </div>
+      </div>
+      <div className="tag-list">
+        {BROWSE_TAGS.map((tag) => (
+          <Link className="tag-chip" key={tag.section} to={`/browse?tag=${tag.section}`}>
+            {tag.label}
+          </Link>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 const MovieRow = memo(function MovieRow({ title, section, label, priority = false }: {
   title: string
@@ -177,9 +216,24 @@ function Home() {
             </div>
           </div>
         </section>
-      ) : heroError ? <div className="hero hero-error"><div className="hero-content"><p className="error-box">Featured movie unavailable: {heroError}</p></div></div> :
-        <div className="hero hero-loading" />}
+      ) : heroError ? (
+        <section className="hero hero-error">
+          <div className="hero-content">
+            <span className="eyebrow"><span className="eyebrow-mark">C</span> FEATURED UNAVAILABLE</span>
+            <h1>Featured movie unavailable</h1>
+            <p className="hero-plot">We couldn’t load the featured title right now. Please try again in a moment.</p>
+            <button className="primary-button" onClick={() => window.location.reload()}>Try again</button>
+            <details className="error-details">
+              <summary>Technical details</summary>
+              <p className="error-box">{heroError}</p>
+            </details>
+          </div>
+        </section>
+      ) : (
+        <div className="hero hero-loading" />
+      )}
       <div className="content">
+        <TagRail />
         <MovieRow title="Featured Picks" section="picks" label="Curated · not ranked" priority />
         <MovieRow title="More to Discover" section="featured" label="Curated · not ranked" />
         <MovieRow title="Selected Classics" section="topRated" label="Curated · not ranked" />
@@ -196,7 +250,8 @@ function Home() {
 }
 
 function SearchPage() {
-  const params = new URLSearchParams(window.location.search)
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
   const [query, setQuery] = useState(params.get('q') || '')
   const [type, setType] = useState(params.get('type') || '')
   const [year, setYear] = useState(params.get('year') || '')
@@ -236,6 +291,7 @@ function SearchPage() {
   return (
     <main className="inner-page">
       <h1>Search CineScope</h1>
+      <TagRail compact />
       <form className="filter-bar" onSubmit={run}>
         <label><span>Title</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Movie or series title" /></label>
         <label><span>Year</span><input value={year} onChange={(e) => setYear(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="2024" /></label>
@@ -247,6 +303,57 @@ function SearchPage() {
         results.length ? <><p className="result-count">{total} result(s)</p><div className="results-grid">{results.map((movie) => <PosterCard key={movie.imdbID} movie={movie} />)}</div></> :
         query ? <p className="empty-state">No matching titles found.</p> : null}
       {results.length < total && results.length > 0 && <button className="secondary-button load-more" disabled={loading} onClick={() => void runSearch(page + 1, true)}>{loading ? 'Loading...' : 'Load more'}</button>}
+    </main>
+  )
+}
+
+function BrowsePage() {
+  const location = useLocation()
+  const requested = new URLSearchParams(location.search).get('tag') || 'picks'
+  const tag = BROWSE_TAGS.find((item) => item.section === requested) ?? BROWSE_TAGS[0]
+  const [movies, setMovies] = useState<Movie[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [warning, setWarning] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    setWarning('')
+    getCurated(tag.section)
+      .then((result) => {
+        if (!active) return
+        setMovies(result.movies)
+        setWarning(result.warning || '')
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Unable to load this collection')
+      })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tag.section])
+
+  return (
+    <main className="inner-page">
+      <div className="browse-heading">
+        <div>
+          <span className="eyebrow"><span className="eyebrow-mark">C</span> CURATED COLLECTION</span>
+          <h1>{tag.label}</h1>
+          <p className="hero-plot">Hand-picked titles from CineScope’s curated catalogue.</p>
+        </div>
+        <Link className="secondary-button" to="/search">Advanced search</Link>
+      </div>
+      <TagRail compact />
+      {error && <div className="error-box">{error}</div>}
+      {loading ? (
+        <div className="results-grid">{Array.from({ length: 6 }, (_, i) => <div className="skeleton-grid" key={i} />)}</div>
+      ) : movies.length ? (
+        <div className="results-grid">{movies.map((movie) => <PosterCard key={movie.imdbID || movie.imdbId} movie={movie} />)}</div>
+      ) : (
+        <p className="empty-state">No titles are available in this collection right now.</p>
+      )}
+      {warning && <p className="api-warning" role="status">{warning}</p>}
     </main>
   )
 }
@@ -332,7 +439,7 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   return (
     <main className="auth-page">
       <form className="auth-card" onSubmit={submit}>
-        <Link className="brand auth-brand" to="/"><span>CINE</span>SCOPE</Link>
+        <Brand className="brand auth-brand" />
         <h1>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
         <p>{mode === 'login' ? 'Continue building your personal watchlist.' : 'Save favourites and keep track of what you want to watch.'}</p>
         {mode === 'register' && <label>Name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required autoFocus /></label>}
@@ -429,7 +536,7 @@ function Dashboard() {
 function Footer() {
   return (
     <footer>
-      <div className="footer-brand"><Link className="brand" to="/"><span>CINE</span>SCOPE</Link><p>A curated path through cinema.</p></div>
+      <div className="footer-brand"><Brand /><p>A curated path through cinema.</p></div>
       <div><h3>Explore</h3><Link to="/search?type=movie">Movies</Link><Link to="/search?type=series">TV Series</Link></div>
       <div><h3>CineScope</h3><Link to="/about">About</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="mailto:hello@cinescope.app">Contact</a></div>
       <p className="copyright">© {new Date().getFullYear()} CineScope</p>
@@ -458,6 +565,7 @@ function AppFrame() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/search" element={<SearchPage />} />
+        <Route path="/browse" element={<BrowsePage />} />
         <Route path="/movie/:slug" element={<MovieDetail />} />
         <Route path="/login" element={<AuthPage mode="login" />} />
         <Route path="/register" element={<AuthPage mode="register" />} />

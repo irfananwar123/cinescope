@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72" role="img" aria-labelledby="title">
+  <title id="title">CineScope</title>
+  <rect width="72" height="72" rx="15" fill="#e50914"/>
+  <path d="M23 19 51 36 23 53Z" fill="#fff"/>
+  <path d="M23 19h11l17 17H23Z" fill="#08090d" opacity=".28"/>
+  <path d="M23 19 34 35 23 35Z" fill="#08090d" opacity=".55"/>
+  <text x="88" y="47" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="900" letter-spacing="2" fill="#fff">CINE<tspan fill="#e50914">SCOPE</tspan></text>
+</svg>

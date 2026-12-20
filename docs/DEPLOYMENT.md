@@ -18,14 +18,16 @@ On a push to `main` that changes `frontend/**` or the workflow file, and on manu
 2. Sets up Node.js `22.12.0` (Vite 8 requires Node `^20.19.0 || >=22.12.0`).
 3. Validates the GitHub variable/secrets before any build or upload.
 4. Runs `npm ci` in `frontend/` using `frontend/package-lock.json`.
-5. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name.
-6. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist.
+5. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name. The Vite config now **hard-fails** the build if that variable is missing, malformed, or still a placeholder, so a broken bundle cannot be emitted locally or in CI.
+6. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist. It also verifies the built JS contains the configured backend host and no same-origin `/api/...` fetches before any upload is allowed.
 7. Refuses to upload if any `.env`, source, or backend-style file ended up in `dist/`.
 8. Uploads only the contents of `frontend/dist/` over explicit FTPS using the pinned `SamKirkland/FTP-Deploy-Action` v4.4.0.
 9. Uses `dangerous-clean-slate: false`, so remote files are not deleted unnecessarily.
 10. Writes a success or failure summary to the GitHub Actions run.
 
 The FTPS connection uses `protocol: ftps` (explicit TLS on port 21) and `security: strict` so the server certificate is validated. InfinityFree supports FTP over Explicit TLS (FTPS), not SFTP. Do not replace this with plain FTP or `security: loose` without investigating the certificate error first.
+
+The generated `.htaccess` also sends `no-store` headers for `index.html` and long-lived cache headers for hashed assets. This prevents a browser from keeping an old entry point that points at a stale JS bundle, which was one way the `Check VITE_API_BASE_URL` error could appear even after a correct deployment.
 
 ## Required GitHub configuration
 

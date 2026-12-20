@@ -101,6 +101,9 @@ jobs:
               !/^(?!-)[a-z0-9-]+(?:\.(?!-)[a-z0-9-]+)+$/.test(host)) {
             fail('VITE_API_BASE_URL has an invalid hostname.')
           }
+          if (/^(your-service|example|changeme|placeholder|localhost)(?:\.|$)/.test(host)) {
+            fail('VITE_API_BASE_URL still contains a placeholder. Set it to the real Render service URL.')
+          }
 
           const server = (process.env.FTP_SERVER || '').trim()
           if (!server) fail('GitHub secret FTP_SERVER is missing.')
@@ -155,6 +158,8 @@ jobs:
         run: npm run build
 
       - name: Verify build output
+        env:
+          API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
           set -euo pipefail
           if [[ ! -f frontend/dist/index.html ]]; then
@@ -183,7 +188,28 @@ jobs:
             echo "$forbidden"
             exit 1
           fi
-          echo "Build output verified: index.html, populated assets and .htaccess are present."
+
+          node <<'NODE'
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const fail = (message) => {
+            console.error(`::error::${message}`)
+            process.exit(1)
+          }
+          const dir = 'frontend/dist/assets'
+          const js = fs.readdirSync(dir)
+            .filter((file) => file.endsWith('.js'))
+            .map((file) => fs.readFileSync(path.join(dir, file), 'utf8'))
+            .join('\n')
+          const host = new URL(process.env.API_BASE_URL).hostname
+          if (!js.includes(host)) {
+            fail('The built JS bundle does not contain the configured backend host. Refusing to upload.')
+          }
+          if (/fetch\(\s*["'`]\/api\//.test(js)) {
+            fail('The built JS bundle still fetches same-origin /api requests. Refusing to upload.')
+          }
+          NODE
+          echo "Build output verified: index.html, populated assets, .htaccess and backend URL are correct."
 
       - name: Upload frontend/dist via FTPS
         uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0

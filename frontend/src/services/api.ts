@@ -10,13 +10,30 @@ const API_BASE_URL = import.meta.env.PROD
   ? (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
   : ''
 
-if (import.meta.env.PROD && !API_BASE_URL) {
-  console.error(
-    'CineScope: VITE_API_BASE_URL is missing. Set it to the Render backend URL before building for InfinityFree.',
-  )
+const CONFIG_ERROR = 'CineScope is not configured. Set VITE_API_BASE_URL to the real Render backend URL and rebuild the frontend.'
+let configurationError = ''
+
+if (import.meta.env.PROD) {
+  if (!API_BASE_URL) {
+    configurationError = CONFIG_ERROR
+  } else {
+    try {
+      const parsed = new URL(API_BASE_URL)
+      if (parsed.protocol !== 'https:'
+        || /^(your-service|example|changeme|placeholder|localhost)(?:\.|$)/.test(parsed.hostname)) {
+        configurationError = CONFIG_ERROR
+      }
+    } catch {
+      configurationError = CONFIG_ERROR
+    }
+  }
 }
 
+if (configurationError) console.error(`CineScope: ${configurationError}`)
+
 function apiUrl(path: string) {
+  // Fail before fetch so a bad config can never fall back to same-origin /api.
+  if (configurationError) throw new Error(configurationError)
   return `${API_BASE_URL}${path}`
 }
 
@@ -75,9 +92,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers.set('X-CSRF-Token', csrfToken)
   }
 
+  const url = apiUrl(path)
   let response: Response
   try {
-    response = await fetch(apiUrl(path), { ...options, headers, credentials: 'include' })
+    response = await fetch(url, { ...options, headers, credentials: 'include' })
   } catch {
     throw new ApiError('Unable to reach the CineScope API. Check the backend URL and CORS settings.', 0)
   }

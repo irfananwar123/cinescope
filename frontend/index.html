@@ -4,11 +4,60 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CineScope | Discover Movies and TV Series</title>
-    <meta name="description" content="Discover movies and television series, explore IMDb details, and save personal watchlists with CineScope." />
+    <meta name="description" content="Discover movies and TV series, explore IMDb details, and save favourites, watchlists and viewing history with CineScope." />
+    <meta name="keywords" content="CineScope, movie discovery, TV series, IMDb, watchlist, favourites, curated movies, film database" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="theme-color" content="#08090d" />
-    <meta property="og:title" content="CineScope" />
-    <meta property="og:description" content="A premium movie discovery experience." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/logo.svg" />
+    <link rel="canonical" href="https://moviees.free.je/" />
+
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CineScope" />
+    <meta property="og:title" content="CineScope | Discover Movies and TV Series" />
+    <meta property="og:description" content="A premium movie discovery experience with curated collections, IMDb details and personal lists." />
+    <meta property="og:url" content="https://moviees.free.je/" />
+    <meta property="og:image" content="https://moviees.free.je/logo.svg" />
+    <meta property="og:image:alt" content="CineScope logo" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="CineScope | Discover Movies and TV Series" />
+    <meta name="twitter:description" content="Explore curated films and series, track favourites and build your watchlist." />
+    <meta name="twitter:image" content="https://moviees.free.je/logo.svg" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://moviees.free.je/#organization",
+            "name": "CineScope",
+            "url": "https://moviees.free.je/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://moviees.free.je/logo.svg",
+              "width": 360,
+              "height": 72
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://moviees.free.je/#website",
+            "url": "https://moviees.free.je/",
+            "name": "CineScope",
+            "description": "Discover movies and television series, explore IMDb details, and save personal watchlists with CineScope.",
+            "publisher": { "@id": "https://moviees.free.je/#organization" },
+            "inLanguage": "en",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://moviees.free.je/search?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
