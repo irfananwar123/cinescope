@@ -12,8 +12,10 @@ const posterUrl = (movie: Movie) =>
 const heroPosterUrl = (movie: Movie) =>
   posterUrl(movie).replace(/_V1_SX\d+/, '_V1_SX3000')
 
-const movieLink = (movie: Movie) =>
-  `/movie/${movie.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${movie.imdbID || movie.imdbId}`
+const movieLink = (movie: Movie) => {
+  const id = movie.imdbID || movie.imdbId
+  return id ? `/movie/${id}` : '/'
+}
 
 const HERO_FALLBACK_ID = 'tt0468569'
 const SITE_URL = 'https://moviees.free.je'

@@ -1,37 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
-  <url>
-    <loc>https://moviees.free.je/</loc>
-    <image:image>
-      <image:loc>https://moviees.free.je/logo.svg</image:loc>
-      <image:title>CineScope</image:title>
-    </image:image>
-  </url>
-  <url><loc>https://moviees.free.je/search</loc></url>
-  <url><loc>https://moviees.free.je/search?type=movie</loc></url>
-  <url><loc>https://moviees.free.je/search?type=series</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=picks</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=action</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=adventure</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=animation</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=biography</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=comedy</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=crime</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=documentary</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=drama</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=family</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=fantasy</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=horror</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=mystery</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=romance</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=scifi</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=thriller</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=war</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=western</loc></url>
-  <url><loc>https://moviees.free.je/browse?tag=topRated</loc></url>
-  <url><loc>https://moviees.free.je/genres</loc></url>
-  <url><loc>https://moviees.free.je/about</loc></url>
-  <url><loc>https://moviees.free.je/privacy</loc></url>
-  <url><loc>https://moviees.free.je/terms</loc></url>
-</urlset>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://moviees.free.je/sitemap-pages.xml</loc></sitemap>
+  <sitemap><loc>https://moviees.free.je/sitemap-movies.xml</loc></sitemap>
+</sitemapindex>

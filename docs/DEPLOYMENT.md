@@ -17,20 +17,36 @@ On a push to `main` that changes `frontend/**` or the workflow file, and on manu
 1. Checks out the repository.
 2. Sets up Node.js `22.12.0` (Vite 8 requires Node `^20.19.0 || >=22.12.0`).
 3. Validates the GitHub variable/secrets before any build or upload.
-4. Runs `npm ci` in `frontend/` using `frontend/package-lock.json`.
-5. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name. The Vite config now **hard-fails** the build if that variable is missing, malformed, or still a placeholder, so a broken bundle cannot be emitted locally or in CI.
-6. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist. It also verifies the built JS contains the configured backend host and no same-origin `/api/...` fetches before any upload is allowed.
-7. Refuses to upload if any `.env`, source, or backend-style file ended up in `dist/`.
-8. Uploads only the contents of `frontend/dist/` over explicit FTPS using `scripts/deploy_ftps.py`. Assets are uploaded first and `index.html` is uploaded last, so a failed asset can never point the live site at a missing bundle. Each file is retried, and the script reconnects after a dropped data socket.
-9. Never deletes remote files. Hashed assets whose remote size already matches are skipped.
-10. In dry-run mode, connects read-only and lists what would be uploaded without changing anything.
-11. Writes a success or failure summary to the GitHub Actions run.
+4. Verifies the XML sitemaps are current with `python3 scripts/generate_sitemaps.py --check`, so a new catalogue entry cannot be missing from search.
+5. Runs `npm ci` in `frontend/` using `frontend/package-lock.json`.
+6. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name. The Vite config now **hard-fails** the build if that variable is missing, malformed, or still a placeholder, so a broken bundle cannot be emitted locally or in CI.
+7. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist. It also verifies the built JS contains the configured backend host and no same-origin `/api/...` fetches before any upload is allowed.
+8. Refuses to upload if any `.env`, source, or backend-style file ended up in `dist/`.
+9. Uploads only the contents of `frontend/dist/` over explicit FTPS using `scripts/deploy_ftps.py`. Assets are uploaded first and `index.html` is uploaded last, so a failed asset can never point the live site at a missing bundle. Each file is retried, and the script reconnects after a dropped data socket.
+10. Never deletes remote files. Hashed assets whose remote size already matches are skipped.
+11. In dry-run mode, connects read-only and lists what would be uploaded without changing anything.
+12. Writes a success or failure summary to the GitHub Actions run.
 
 The FTPS connection is explicit TLS on port 21 with a certificate-validating SSL context (`ssl.create_default_context()`). InfinityFree supports FTP over Explicit TLS (FTPS), not SFTP. Do not replace this with plain FTP or an unverified certificate context without investigating the certificate error first.
 
 The previous Node-based FTP action was replaced because InfinityFree kept resetting its data socket (`read ECONNRESET (data socket)` / `Server sent FIN packet unexpectedly`). Python's `ftplib` connects successfully to the same host, and the custom script gives per-file retries and a safe upload order.
 
 The generated `.htaccess` also sends `no-store` headers for `index.html` and long-lived cache headers for hashed assets. This prevents a browser from keeping an old entry point that points at a stale JS bundle, which was one way the `Check VITE_API_BASE_URL` error could appear even after a correct deployment.
+
+## XML sitemaps
+
+`frontend/public/sitemap.xml` is a sitemap index pointing at:
+
+- `sitemap-pages.xml` - the home page, search entry points, `/genres`, every curated browse tag and the info pages.
+- `sitemap-movies.xml` - one URL per unique IMDb title in the backend `CURATED` catalogue.
+
+Both are generated from `backend/app/routes/movies.py`:
+
+```bash
+python scripts/generate_sitemaps.py
+```
+
+The deployment workflow runs the same script with `--check` and fails if the committed files are stale. After changing the catalogue, regenerate and commit all three sitemap files together.
 
 ## Required GitHub configuration
 

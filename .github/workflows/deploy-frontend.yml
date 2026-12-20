@@ -9,7 +9,9 @@ on:
       - main
     paths:
       - 'frontend/**'
+      - 'backend/app/routes/movies.py'
       - 'scripts/deploy_ftps.py'
+      - 'scripts/generate_sitemaps.py'
       - '.github/workflows/deploy-frontend.yml'
   workflow_dispatch:
     inputs:
@@ -147,6 +149,9 @@ jobs:
             echo "dry_run=false" >> "$GITHUB_OUTPUT"
             echo "Mode: live upload" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Verify XML sitemaps are current
+        run: python3 scripts/generate_sitemaps.py --check
 
       - name: Install frontend dependencies
         working-directory: frontend
