@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Bookmark, Check, ChevronDown, Eye, EyeOff, Heart, LoaderCircle, Menu, Play, Plus, Search, Share2, UserRound, X } from 'lucide-react'
+import { Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Heart, LoaderCircle, Menu, Play, Plus, Search, Share2, UserRound, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { account, auth, getCurated, getMovie, searchMovies } from './services/api'
 import type { Movie } from './types'
@@ -11,6 +11,11 @@ const posterUrl = (movie: Movie) =>
 
 const heroPosterUrl = (movie: Movie) =>
   posterUrl(movie).replace(/_V1_SX\d+/, '_V1_SX3000')
+
+const movieLink = (movie: Movie) =>
+  `/movie/${movie.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${movie.imdbID || movie.imdbId}`
+
+const HERO_FALLBACK_ID = 'tt0468569'
 
 function Brand({ className = 'brand' }: { className?: string }) {
   return (
@@ -72,11 +77,15 @@ function Header() {
   )
 }
 
-const PosterCard = memo(function PosterCard({ movie, priority = false }: { movie: Movie; priority?: boolean }) {
+const PosterCard = memo(function PosterCard({ movie, priority = false, rank }: {
+  movie: Movie
+  priority?: boolean
+  rank?: number
+}) {
   const id = movie.imdbID || movie.imdbId
   if (!id) return null
   return (
-    <Link className="poster-card" to={`/movie/${movie.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${id}`}>
+    <Link className="poster-card" to={movieLink(movie)}>
       <div className="poster-wrap">
         <img
           src={posterUrl(movie)}
@@ -86,6 +95,7 @@ const PosterCard = memo(function PosterCard({ movie, priority = false }: { movie
           decoding="async"
         />
         <div className="poster-shade" />
+        {rank && <span className="rank-badge" aria-hidden="true">{rank}</span>}
         {movie.imdbRating && <span className="rating">★ {movie.imdbRating}</span>}
         <div className="poster-hover">
           <div className="poster-hover-actions">
@@ -134,11 +144,12 @@ function TagRail({ compact = false }: { compact?: boolean }) {
   )
 }
 
-const MovieRow = memo(function MovieRow({ title, section, label, priority = false }: {
+const MovieRow = memo(function MovieRow({ title, section, label, priority = false, ranked = false }: {
   title: string
   section: string
   label?: string
   priority?: boolean
+  ranked?: boolean
 }) {
   const sectionRef = useRef<HTMLElement | null>(null)
   const [movies, setMovies] = useState<Movie[]>([])
@@ -181,7 +192,14 @@ const MovieRow = memo(function MovieRow({ title, section, label, priority = fals
       <div className="section-heading"><div><h2>{title}</h2>{label && <span>{label}</span>}</div></div>
       <div className="poster-row">
         {loading || !shouldLoad ? Array.from({ length: 6 }, (_, i) => <div className="poster-card skeleton" key={i}><div /><h3 /><p /></div>) :
-          movies.length ? movies.map((movie, index) => <PosterCard key={movie.imdbID} movie={movie} priority={priority && index === 0} />) :
+          movies.length ? movies.map((movie, index) => (
+            <PosterCard
+              key={movie.imdbID || movie.imdbId}
+              movie={movie}
+              priority={priority && index === 0}
+              rank={ranked && index < 10 ? index + 1 : undefined}
+            />
+          )) :
             <p className={error ? 'error-box' : 'empty-state'}>{error || 'No curated titles are available right now.'}</p>}
       </div>
       {warning && <p className="api-warning" role="status">{warning}</p>}
@@ -190,31 +208,88 @@ const MovieRow = memo(function MovieRow({ title, section, label, priority = fals
 })
 
 function Home() {
-  const [hero, setHero] = useState<Movie | null>(null)
+  const [slides, setSlides] = useState<Movie[]>([])
+  const [heroIndex, setHeroIndex] = useState(0)
   const [heroError, setHeroError] = useState('')
+  const [paused, setPaused] = useState(false)
+
   useEffect(() => {
-    let active = true
-    getMovie('tt0468569')
-      .then((movie) => { if (active) setHero(movie) })
-      .catch((cause: unknown) => { if (active) setHeroError(cause instanceof Error ? cause.message : 'Unable to load featured movie') })
-    return () => { active = false }
+    let mounted = true
+    const load = async () => {
+      try {
+        const result = await getCurated('picks')
+        const list = result.movies.filter((movie) => movie.imdbID || movie.imdbId).slice(0, 5)
+        if (!list.length) throw new Error('No featured titles')
+        if (mounted) setSlides(list)
+      } catch {
+        try {
+          const movie = await getMovie(HERO_FALLBACK_ID)
+          if (mounted) setSlides([movie])
+        } catch (cause: unknown) {
+          if (mounted) setHeroError(cause instanceof Error ? cause.message : 'Unable to load featured movie')
+        }
+      }
+    }
+    void load()
+    return () => { mounted = false }
   }, [])
+
+  useEffect(() => {
+    if (slides.length < 2 || paused) return
+    const timer = window.setInterval(() => setHeroIndex((index) => (index + 1) % slides.length), 7000)
+    return () => window.clearInterval(timer)
+  }, [slides.length, paused])
+
+  const hero = slides[heroIndex]
+  const move = (step: number) => setHeroIndex((index) => (index + step + slides.length) % slides.length)
+
   return (
     <main>
       {hero ? (
-        <section className="hero">
+        <section
+          className="hero"
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          onFocus={() => setPaused(true)}
+          onBlur={() => setPaused(false)}
+        >
+          <img className="hero-backdrop" src={heroPosterUrl(hero)} alt="" aria-hidden="true" />
           <img className="hero-background" src={heroPosterUrl(hero)} alt="" aria-hidden="true" loading="eager" fetchPriority="high" decoding="sync" />
-          <div className="hero-content">
-            <span className="eyebrow"><span className="eyebrow-mark">C</span> CURATED FEATURE</span>
+          <div className="hero-content" key={hero.imdbID || hero.imdbId}>
+            <div className="hero-kicker">
+              <span className="eyebrow"><span className="eyebrow-mark">C</span> CURATED FEATURE</span>
+              <span className="hero-kind">{hero.Type === 'series' ? 'SERIES' : 'MOVIE'}</span>
+            </div>
             <h1>{hero.Title}</h1>
-            <p className="hero-meta">{hero.Year} · {hero.Rated} · {hero.Runtime}</p>
+            <p className="hero-meta">
+              {hero.Year && <span>{hero.Year}</span>}
+              {hero.Rated && <span className="rated">{hero.Rated}</span>}
+              {hero.Runtime && <span>{hero.Runtime}</span>}
+              {hero.Genre && <span className="genre">{hero.Genre.split(',')[0].trim()}</span>}
+            </p>
             <p className="hero-plot">{hero.Plot}</p>
             <div className="hero-actions">
-              <Link className="primary-button" to={`/movie/${hero.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${hero.imdbID}`}><Play size={18} fill="currentColor" /> View details</Link>
-              <Link className="secondary-button hero-more" to={`/movie/${hero.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${hero.imdbID}`}>More info <ChevronDown size={18} /></Link>
+              <Link className="primary-button" to={movieLink(hero)}><Play size={18} fill="currentColor" /> View details</Link>
+              <Link className="secondary-button hero-more" to={movieLink(hero)}>More info <ChevronDown size={18} /></Link>
               {hero.imdbRating && <span className="hero-rating">★ <strong>{hero.imdbRating}</strong><small>IMDb</small></span>}
             </div>
           </div>
+          {slides.length > 1 && (
+            <div className="hero-pager" aria-label="Featured titles">
+              <button className="hero-arrow" onClick={() => move(-1)} aria-label="Previous featured title"><ChevronLeft size={16} /></button>
+              {slides.map((slide, index) => (
+                <button
+                  key={slide.imdbID || slide.imdbId}
+                  className={index === heroIndex ? 'hero-dot active' : 'hero-dot'}
+                  onClick={() => setHeroIndex(index)}
+                  aria-label={`Show ${slide.Title}`}
+                  aria-current={index === heroIndex}
+                />
+              ))}
+              <button className="hero-arrow" onClick={() => move(1)} aria-label="Next featured title"><ChevronRight size={16} /></button>
+              <span className="hero-slide-label">{heroIndex + 1} / {slides.length}</span>
+            </div>
+          )}
         </section>
       ) : heroError ? (
         <section className="hero hero-error">
@@ -234,16 +309,15 @@ function Home() {
       )}
       <div className="content">
         <TagRail />
-        <MovieRow title="Featured Picks" section="picks" label="Curated · not ranked" priority />
-        <MovieRow title="More to Discover" section="featured" label="Curated · not ranked" />
-        <MovieRow title="Selected Classics" section="topRated" label="Curated · not ranked" />
-        <MovieRow title="CineScope Spotlight" section="featured" label="Curated · not ranked" />
-        <MovieRow title="Action" section="action" label="Curated · not ranked" />
-        <MovieRow title="Comedy" section="comedy" label="Curated · not ranked" />
-        <MovieRow title="Horror" section="horror" label="Curated · not ranked" />
-        <MovieRow title="Thriller" section="thriller" label="Curated · not ranked" />
-        <MovieRow title="Romance" section="romance" label="Curated · not ranked" />
-        <MovieRow title="Science Fiction" section="scifi" label="Curated · not ranked" />
+        <MovieRow title="Top 10 in CineScope Today" section="picks" label="Trending now" priority ranked />
+        <MovieRow title="More to Discover" section="featured" label="Hand-picked for you" />
+        <MovieRow title="Award Winners" section="topRated" label="Critically acclaimed" />
+        <MovieRow title="Action" section="action" label="High voltage" />
+        <MovieRow title="Comedy" section="comedy" label="Feel-good favourites" />
+        <MovieRow title="Horror" section="horror" label="Lights out" />
+        <MovieRow title="Thriller" section="thriller" label="Edge of your seat" />
+        <MovieRow title="Romance" section="romance" label="Love stories" />
+        <MovieRow title="Science Fiction" section="scifi" label="Beyond the ordinary" />
       </div>
     </main>
   )
