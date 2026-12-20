@@ -21,12 +21,14 @@ On a push to `main` that changes `frontend/**` or the workflow file, and on manu
 5. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name. The Vite config now **hard-fails** the build if that variable is missing, malformed, or still a placeholder, so a broken bundle cannot be emitted locally or in CI.
 6. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist. It also verifies the built JS contains the configured backend host and no same-origin `/api/...` fetches before any upload is allowed.
 7. Refuses to upload if any `.env`, source, or backend-style file ended up in `dist/`.
-8. Before a live upload, creates an empty remote sync-state file if one does not already exist. This prevents `read ECONNRESET (data socket)` errors caused by FTP servers that reset the data connection when the deploy action asks for a missing state file.
-9. Uploads only the contents of `frontend/dist/` over explicit FTPS using the pinned `SamKirkland/FTP-Deploy-Action` v4.4.0, and retries once if the first FTPS attempt drops.
-10. Uses `dangerous-clean-slate: false`, so remote files are not deleted unnecessarily.
+8. Uploads only the contents of `frontend/dist/` over explicit FTPS using `scripts/deploy_ftps.py`. Assets are uploaded first and `index.html` is uploaded last, so a failed asset can never point the live site at a missing bundle. Each file is retried, and the script reconnects after a dropped data socket.
+9. Never deletes remote files. Hashed assets whose remote size already matches are skipped.
+10. In dry-run mode, connects read-only and lists what would be uploaded without changing anything.
 11. Writes a success or failure summary to the GitHub Actions run.
 
-The FTPS connection uses `protocol: ftps` (explicit TLS on port 21) and `security: strict` so the server certificate is validated. InfinityFree supports FTP over Explicit TLS (FTPS), not SFTP. Do not replace this with plain FTP or `security: loose` without investigating the certificate error first.
+The FTPS connection is explicit TLS on port 21 with a certificate-validating SSL context (`ssl.create_default_context()`). InfinityFree supports FTP over Explicit TLS (FTPS), not SFTP. Do not replace this with plain FTP or an unverified certificate context without investigating the certificate error first.
+
+The previous Node-based FTP action was replaced because InfinityFree kept resetting its data socket (`read ECONNRESET (data socket)` / `Server sent FIN packet unexpectedly`). Python's `ftplib` connects successfully to the same host, and the custom script gives per-file retries and a safe upload order.
 
 The generated `.htaccess` also sends `no-store` headers for `index.html` and long-lived cache headers for hashed assets. This prevents a browser from keeping an old entry point that points at a stale JS bundle, which was one way the `Check VITE_API_BASE_URL` error could appear even after a correct deployment.
 
@@ -69,12 +71,11 @@ These were pinned to reviewed commit SHAs corresponding to their release tags:
 |---|---|---|
 | `actions/checkout` | `v7.0.1` | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/setup-node` | `v6.2.0` | `6044e13b5dc448c55e2357c09f80417699197238` |
-| `SamKirkland/FTP-Deploy-Action` | `v4.4.0` | `110f9186c050f71550953127052e77650219c287` |
 
 ## First deployment: safe test order
 
 1. Add all GitHub secrets/variables above and create the `production` environment with required reviewers **before** merging the workflow.
-2. Open a PR containing the workflow and this guide. Review the pinned SHAs, path filters, FTPS settings, `dangerous-clean-slate: false`, and the output-verification step.
+2. Open a PR containing the workflow, the FTPS deploy script, and this guide. Review the pinned SHAs, path filters, TLS settings, upload ordering, retry policy, and the output-verification step.
 3. Merge to `main`. The push triggers a deployment run, but the `production` environment pauses it at **Waiting for approval**. Do not approve it yet.
 4. In the Actions tab, run **Deploy frontend to InfinityFree** manually with **dry run** checked (the default). Approve that dry-run run when GitHub asks. It builds the site and lists FTP changes without modifying the remote files.
 5. Review the dry-run summary and log. Confirm:
@@ -97,7 +98,8 @@ If you later want fully unattended deployments, you can remove the required revi
 - Check login, registration, search, details, favorites, watchlist, and history.
 - If you see `Expected a JSON response ... Check VITE_API_BASE_URL`, the deployed bundle was built without the GitHub variable. Re-run the workflow after confirming the variable.
 - If you still see `Invalid curated response from server`, the live bundle is likely stale; check the served JS hash and confirm `frontend/dist` was actually uploaded.
-- If the workflow fails with `read ECONNRESET (data socket)`, confirm the `Ensure FTP sync state file exists` step ran before the upload. The workflow now creates the state file when missing and retries the upload once. If it still fails, the FTP host may be throttling data connections; re-run the workflow later rather than changing to plain FTP or `security: loose`.
+- If the upload step logs `read ECONNRESET (data socket)` or `Server sent FIN packet unexpectedly`, let the script retry. It reconnects per file and uploads `index.html` only after every asset succeeds, so the live site keeps its previous entry point when an asset fails. If all retries fail, re-run the workflow later rather than changing to plain FTP or disabling certificate validation.
+- The old `.cinescope-ftp-sync-state.json` on the server is no longer used and can be left alone or deleted manually.
 
 ## Verifying the existing Render backend deployment
 

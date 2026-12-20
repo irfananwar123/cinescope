@@ -9,6 +9,7 @@ on:
       - main
     paths:
       - 'frontend/**'
+      - 'scripts/deploy_ftps.py'
       - '.github/workflows/deploy-frontend.yml'
   workflow_dispatch:
     inputs:
@@ -211,125 +212,20 @@ jobs:
           NODE
           echo "Build output verified: index.html, populated assets, .htaccess and backend URL are correct."
 
-      # Some FTP servers (including InfinityFree) reset the data socket when the
-      # deploy action tries to download a sync-state file that does not exist yet.
-      # Creating an empty file first avoids that ECONNRESET on the first publish.
-      - name: Ensure FTP sync state file exists
-        if: steps.mode.outputs.dry_run == 'false'
+      - name: Upload frontend/dist via FTPS
         env:
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           FTP_SERVER_DIR: ${{ steps.config.outputs.server_dir }}
-          STATE_NAME: .cinescope-ftp-sync-state.json
         run: |
           set -euo pipefail
-          python3 <<'PY'
-          import ftplib
-          import io
-          import os
-          import ssl
-          import sys
-          import time
-
-          state_name = os.environ['STATE_NAME']
-          ftp = None
-          for attempt in range(1, 4):
-              try:
-                  context = ssl.create_default_context()
-                  ftp = ftplib.FTP_TLS(context=context, timeout=60)
-                  ftp.connect(os.environ['FTP_SERVER'], 21, timeout=60)
-                  ftp.auth()
-                  ftp.login(os.environ['FTP_USERNAME'], os.environ['FTP_PASSWORD'])
-                  ftp.prot_p()
-                  ftp.cwd(os.environ['FTP_SERVER_DIR'])
-
-                  try:
-                      ftp.size(state_name)
-                      print(f'FTP sync state file {state_name} already exists.')
-                  except ftplib.all_errors:
-                      ftp.storbinary(f'STOR {state_name}', io.BytesIO(b''))
-                      print(f'Created empty FTP sync state file {state_name}.')
-
-                  ftp.quit()
-                  break
-              except Exception as error:
-                  print(f'FTP state check attempt {attempt} failed: {error}', file=sys.stderr)
-                  if ftp is not None:
-                      try:
-                          ftp.close()
-                      except Exception:
-                          pass
-                  if attempt == 3:
-                      raise
-                  time.sleep(5 * attempt)
-          PY
-
-      - name: Upload frontend/dist via FTPS (attempt 1)
-        id: ftp_upload_1
-        continue-on-error: true
-        uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps
-          port: 21
-          security: strict
-          local-dir: frontend/dist/
-          server-dir: ${{ steps.config.outputs.server_dir }}
-          state-name: .cinescope-ftp-sync-state.json
-          dangerous-clean-slate: false
-          dry-run: ${{ steps.mode.outputs.dry_run }}
-          log-level: standard
-          timeout: 60000
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            **/.env
-            **/.env.*
-            **/*.ts
-            **/*.tsx
-            **/*.py
-            **/package.json
-            **/package-lock.json
-
-      - name: Upload frontend/dist via FTPS (attempt 2)
-        id: ftp_upload_2
-        if: steps.ftp_upload_1.outcome == 'failure'
-        uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps
-          port: 21
-          security: strict
-          local-dir: frontend/dist/
-          server-dir: ${{ steps.config.outputs.server_dir }}
-          state-name: .cinescope-ftp-sync-state.json
-          dangerous-clean-slate: false
-          dry-run: ${{ steps.mode.outputs.dry_run }}
-          log-level: standard
-          timeout: 60000
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            **/.env
-            **/.env.*
-            **/*.ts
-            **/*.tsx
-            **/*.py
-            **/package.json
-            **/package-lock.json
-
-      - name: Fail if FTPS upload never succeeded
-        if: always() && steps.ftp_upload_1.outcome == 'failure' && steps.ftp_upload_2.outcome != 'success'
-        run: |
-          echo "::error::Both FTPS upload attempts failed. The production site was not updated."
-          exit 1
+          if [[ "$DRY_RUN" == "true" ]]; then
+            python3 scripts/deploy_ftps.py --dry-run
+          else
+            python3 scripts/deploy_ftps.py --live
+          fi
 
       - name: Report deployment result
         if: always()
@@ -354,7 +250,7 @@ jobs:
             {
               echo "## CineScope frontend deployment succeeded"
               echo
-              echo "The contents of frontend/dist were synced to InfinityFree over FTPS."
+              echo "The contents of frontend/dist were uploaded to InfinityFree over FTPS."
               echo
               echo "- Site: https://moviees.free.je"
               echo "- Commit: ${COMMIT}"
