@@ -97,7 +97,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   try {
     response = await fetch(url, { ...options, headers, credentials: 'include' })
   } catch {
-    throw new ApiError('Unable to reach the CineScope API. Check the backend URL and CORS settings.', 0)
+    throw new ApiError(
+      import.meta.env.PROD
+        ? 'Unable to reach the CineScope API. Open https://moviees.free.je (not http:// or www) and check the backend URL and CORS settings.'
+        : 'Unable to reach the CineScope API. Check that the backend is running and CORS allows this origin.',
+      0,
+    )
   }
 
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''

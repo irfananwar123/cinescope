@@ -3,6 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        var canonical = 'https://moviees.free.je';
+        if (location.protocol === 'http:' || location.hostname === 'www.moviees.free.je') {
+          location.replace(canonical + location.pathname + location.search + location.hash);
+        }
+      })();
+    </script>
     <title>CineScope | Discover Movies and TV Series</title>
     <meta name="description" content="Discover movies and TV series, explore IMDb details, and save favourites, watchlists and viewing history with CineScope." />
     <meta name="keywords" content="CineScope, movie discovery, TV series, IMDb, watchlist, favourites, curated movies, film database, movie search, top rated movies, movie genres" />
