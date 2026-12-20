@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Heart, LoaderCircle, Menu, Play, Plus, Search, Share2, UserRound, X } from 'lucide-react'
+import { Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Heart, LoaderCircle, Menu, Play, Plus, Search, Share2, Shuffle, UserRound, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { account, auth, getCurated, getMovie, searchMovies } from './services/api'
 import type { Movie } from './types'
@@ -229,12 +229,14 @@ const BROWSE_TAGS = [
   { label: 'Adventure', section: 'adventure' },
   { label: 'Animation', section: 'animation' },
   { label: 'Biography', section: 'biography' },
+  { label: 'Bollywood', section: 'bollywood' },
   { label: 'Comedy', section: 'comedy' },
   { label: 'Crime', section: 'crime' },
   { label: 'Documentary', section: 'documentary' },
   { label: 'Drama', section: 'drama' },
   { label: 'Family', section: 'family' },
   { label: 'Fantasy', section: 'fantasy' },
+  { label: 'Hollywood', section: 'hollywood' },
   { label: 'Horror', section: 'horror' },
   { label: 'Mystery', section: 'mystery' },
   { label: 'Romance', section: 'romance' },
@@ -242,10 +244,13 @@ const BROWSE_TAGS = [
   { label: 'Thriller', section: 'thriller' },
   { label: 'War', section: 'war' },
   { label: 'Western', section: 'western' },
+  { label: 'World cinema', section: 'world' },
   { label: 'Top rated', section: 'topRated' },
 ] as const
 
 const POPULAR_SEARCHES = ['Inception', 'The Dark Knight', 'Interstellar', 'The Godfather', 'Breaking Bad', 'Stranger Things']
+const FINDER_KEYWORDS = ['thief', 'heist', 'robbery', 'con', 'stolen', 'detective', 'space', 'war', 'love', 'haunted']
+const YEAR_CHIPS = ['2024', '2023', '2022', '2021', '2020', '2015', '2010', '2000', '1990']
 
 const GENRE_BLURBS: Record<string, string> = {
   picks: 'Editor-picked films and series worth starting with tonight.',
@@ -253,12 +258,14 @@ const GENRE_BLURBS: Record<string, string> = {
   adventure: 'Epic journeys, quests and world-spanning stories.',
   animation: 'Animated features for every age, from classics to modern favourites.',
   biography: 'True stories about real people, careers and turning points.',
+  bollywood: 'Hindi-language hits from Mumbai cinema, old and new.',
   comedy: 'Feel-good laughs, sitcoms and comic classics.',
   crime: 'Heists, mob dramas, detectives and dark underworlds.',
   documentary: 'Real-world stories, people and subjects on film.',
   drama: 'Character-driven stories with emotional weight.',
   family: 'Titles made for watching together across generations.',
   fantasy: 'Magic, mythical worlds and larger-than-life adventures.',
+  hollywood: 'Popular English-language films from the major studios.',
   horror: 'Scares, suspense and supernatural chillers.',
   mystery: 'Whodunits, puzzles and stories built around secrets.',
   romance: 'Love stories, relationships and romantic classics.',
@@ -266,6 +273,7 @@ const GENRE_BLURBS: Record<string, string> = {
   thriller: 'Tense, edge-of-your-seat stories full of twists.',
   war: 'Conflict, history and the human cost of war.',
   western: 'Frontier tales, gunslingers and classic Westerns.',
+  world: 'Award-winning films from Korea, Japan, Brazil, France, Spain and beyond.',
   topRated: 'The highest-rated titles in the CineScope catalogue.',
 }
 
@@ -437,6 +445,7 @@ function Home() {
   const [heroIndex, setHeroIndex] = useState(0)
   const [heroError, setHeroError] = useState('')
   const [paused, setPaused] = useState(false)
+  const navigate = useNavigate()
 
   useEffect(() => {
     let mounted = true
@@ -467,6 +476,11 @@ function Home() {
 
   const hero = slides[heroIndex]
   const move = (step: number) => setHeroIndex((index) => (index + step + slides.length) % slides.length)
+  const surprise = () => {
+    if (!slides.length) return
+    const pick = slides[Math.floor(Math.random() * slides.length)]
+    navigate(movieLink(pick))
+  }
 
   return (
     <main>
@@ -496,6 +510,7 @@ function Home() {
             <div className="hero-actions">
               <Link className="primary-button" to={movieLink(hero)}><Play size={18} fill="currentColor" /> View details</Link>
               <Link className="secondary-button hero-more" to={movieLink(hero)}>More info <ChevronDown size={18} /></Link>
+              <button className="secondary-button hero-more" type="button" onClick={surprise}><Shuffle size={16} /> Surprise me</button>
               {hero.imdbRating && <span className="hero-rating">★ <strong>{hero.imdbRating}</strong><small>IMDb</small></span>}
             </div>
           </div>
@@ -555,6 +570,7 @@ function SearchPage() {
   const [query, setQuery] = useState(params.get('q') || '')
   const [type, setType] = useState(params.get('type') || '')
   const [year, setYear] = useState(params.get('year') || '')
+  const [sort, setSort] = useState('relevance')
   const [results, setResults] = useState<Movie[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
@@ -569,13 +585,13 @@ function SearchPage() {
     // Search result pages are thin and infinite; keep the base page indexable.
     noindex: Boolean(query),
   })
-  const runSearch = async (nextPage: number, append: boolean, title = query) => {
+  const runSearch = async (nextPage: number, append: boolean, title = query, yearValue = year, typeValue = type) => {
     if (!title.trim()) return
     const currentRequest = ++requestId.current
     setLoading(true); setError('')
-    navigate(`/search?q=${encodeURIComponent(title)}&type=${type}&year=${year}`)
+    navigate(`/search?q=${encodeURIComponent(title)}&type=${typeValue}&year=${yearValue}`)
     try {
-      const data = await searchMovies(title, year, type, nextPage)
+      const data = await searchMovies(title, yearValue, typeValue, nextPage)
       if (currentRequest !== requestId.current) return
       setResults((current) => append ? [...current, ...(data.Search || [])] : data.Search || [])
       setTotal(Number(data.totalResults) || 0)
@@ -595,6 +611,13 @@ function SearchPage() {
   useEffect(() => {
     if (query) void runSearch(1, false)
   }, [])
+  const sortedResults = results.slice().sort((a, b) => {
+    if (sort === 'az') return (a.Title || '').localeCompare(b.Title || '')
+    if (sort === 'za') return (b.Title || '').localeCompare(a.Title || '')
+    if (sort === 'newest') return (Number(b.Year) || 0) - (Number(a.Year) || 0)
+    if (sort === 'oldest') return (Number(a.Year) || 0) - (Number(b.Year) || 0)
+    return 0
+  })
   return (
     <main className="inner-page">
       <h1>Search CineScope</h1>
@@ -618,9 +641,48 @@ function SearchPage() {
           </button>
         ))}
       </div>
+
+      <div className="finder-panel">
+        <div className="finder-heading">
+          <strong>Forgot the name?</strong>
+          <span>Type a word you remember from the title, then narrow it by year and type.</span>
+        </div>
+        <div className="finder-chips" aria-label="Remembered title words">
+          {FINDER_KEYWORDS.map((term) => (
+            <button type="button" key={term} className="suggestion-chip" onClick={() => { setQuery(term); void runSearch(1, false, term) }}>{term}</button>
+          ))}
+        </div>
+        <div className="finder-chips" aria-label="Quick year filters">
+          {YEAR_CHIPS.map((value) => (
+            <button
+              type="button"
+              key={value}
+              className={year === value ? 'suggestion-chip active' : 'suggestion-chip'}
+              onClick={() => { setYear(value); if (query.trim()) void runSearch(1, false, query, value) }}
+            >
+              {value}
+            </button>
+          ))}
+          <button type="button" className="suggestion-chip" onClick={() => { setYear(''); if (query.trim()) void runSearch(1, false, query, '') }}>Any year</button>
+        </div>
+        <div className="search-toolbar">
+          <span>{query ? `Showing matches for “${query}”` : 'Searches the full OMDb catalogue'}</span>
+          <label>Sort
+            <select value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="relevance">Relevance</option>
+              <option value="az">Title A–Z</option>
+              <option value="za">Title Z–A</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+          </label>
+          {(query || year || type) && <button type="button" className="text-button" onClick={() => { setQuery(''); setYear(''); setType(''); setResults([]); setTotal(0); navigate('/search') }}>Clear</button>}
+        </div>
+      </div>
+
       {error && <div className="error-box">{error}</div>}
       {loading && !results.length ? <div className="results-grid">{Array.from({ length: 10 }, (_, i) => <div className="skeleton-grid" key={i} />)}</div> :
-        results.length ? <><p className="result-count">{total} result(s)</p><div className="results-grid">{results.map((movie) => <PosterCard key={movie.imdbID} movie={movie} />)}</div></> :
+        sortedResults.length ? <><p className="result-count">{total} result(s)</p><div className="results-grid">{sortedResults.map((movie) => <PosterCard key={movie.imdbID} movie={movie} />)}</div></> :
         query ? <p className="empty-state">No matching titles found.</p> : null}
       {results.length < total && results.length > 0 && <button className="secondary-button load-more" disabled={loading} onClick={() => void runSearch(page + 1, true)}>{loading ? 'Loading...' : 'Load more'}</button>}
     </main>
@@ -720,6 +782,13 @@ function MovieDetail() {
       .filter((tag): tag is (typeof BROWSE_TAGS)[number] => Boolean(tag))
       .slice(0, 4)
     : []
+  const watchLinks = movie?.Title ? [
+    { label: 'JustWatch', url: `https://www.justwatch.com/us/search?q=${encodeURIComponent(movie.Title)}` },
+    { label: 'Netflix', url: `https://www.netflix.com/search?q=${encodeURIComponent(movie.Title)}` },
+    { label: 'Prime Video', url: `https://www.amazon.com/s?k=${encodeURIComponent(movie.Title)}&i=instant-video` },
+    { label: 'Disney+', url: `https://www.disneyplus.com/search?q=${encodeURIComponent(movie.Title)}` },
+    { label: 'Apple TV', url: `https://tv.apple.com/search?term=${encodeURIComponent(movie.Title)}` },
+  ] : []
   const jsonLd = movie ? {
     '@context': 'https://schema.org',
     '@graph': [
@@ -788,6 +857,19 @@ function MovieDetail() {
             <button className="icon-button" onClick={share} aria-label="Share movie"><Share2 size={18} /></button>
             {movie.imdbID && <a className="secondary-button" href={`https://www.imdb.com/title/${movie.imdbID}/`} target="_blank" rel="noreferrer">View on IMDb</a>}
           </div>
+          {watchLinks.length > 0 && (
+            <div className="watch-options">
+              <h2>Where to watch</h2>
+              <p>Availability varies by country. These links open each service’s search in a new tab.</p>
+              <div className="watch-links">
+                {watchLinks.map((link) => (
+                  <a className="watch-link" key={link.label} href={link.url} target="_blank" rel="noreferrer noopener" aria-label={`Search ${movie.Title} on ${link.label}`}>
+                    {link.label}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
           {relatedGenres.length > 0 && (
             <div className="related-genres">
               <h2>Explore more</h2>

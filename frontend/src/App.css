@@ -875,9 +875,44 @@
   background: rgba(229,9,20,.1);
 }
 
-.related-genres { margin-top: 28px; }
-.related-genres h2 { margin: 0 0 4px; font-size: 18px; }
+.related-genres,
+.watch-options { margin-top: 28px; }
+
+.related-genres h2,
+.watch-options h2 { margin: 0 0 4px; font-size: 18px; }
+
 .related-genres .tag-list { padding-top: 8px; }
+
+.watch-options p {
+  margin: 0 0 10px;
+  color: #999;
+  font-size: 12px;
+}
+
+.watch-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.watch-link {
+  padding: 9px 14px;
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 999px;
+  color: #eee;
+  background: rgba(255,255,255,.05);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color .18s ease, background .18s ease, color .18s ease;
+}
+
+.watch-link:hover,
+.watch-link:focus-visible {
+  border-color: var(--accent);
+  background: rgba(229,9,20,.16);
+  color: #fff;
+}
 
 .browse-heading {
   display: flex;
@@ -934,6 +969,62 @@
 }
 
 .suggestion-chip:hover { border-color: var(--accent); background: rgba(229,9,20,.14); }
+.suggestion-chip.active { border-color: var(--accent); background: rgba(229,9,20,.22); color: #fff; }
+
+.finder-panel {
+  margin: 0 0 30px;
+  padding: 18px;
+  border: 1px solid rgba(255,255,255,.09);
+  border-radius: 5px;
+  background: rgba(255,255,255,.025);
+}
+
+.finder-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.finder-heading strong { font-size: 16px; }
+.finder-heading span { color: #999; font-size: 12px; }
+
+.finder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.search-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 8px;
+  color: #888;
+  font-size: 12px;
+}
+
+.search-toolbar > span { margin-right: auto; }
+
+.search-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-toolbar select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #333;
+  border-radius: 3px;
+  background: #181818;
+  color: #fff;
+}
+
+.search-toolbar .text-button { color: #e5e5e5; }
 
 .filter-bar input,
 .filter-bar select,
@@ -1354,6 +1445,8 @@ footer > .copyright {
   .filter-bar { grid-template-columns: 1fr 90px; }
   .filter-bar label:nth-child(3) { grid-column: 1; }
   .filter-bar .primary-button { grid-column: 2; }
+  .finder-panel { padding: 14px; }
+  .search-toolbar > span { flex-basis: 100%; margin-right: 0; }
   .detail-page {
     padding: 135px 16px 50px;
     background-position: 70% top;

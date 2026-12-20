@@ -103,7 +103,7 @@ def test_curated_catalog_ids_are_valid():
         assert all(re.fullmatch(r"tt\d{7,10}", imdb_id) for imdb_id in imdb_ids), section
 
 
-@pytest.mark.parametrize("section", ["picks", "featured", "topRated", "animation", "documentary"])
+@pytest.mark.parametrize("section", ["picks", "featured", "topRated", "animation", "documentary", "bollywood"])
 @patch("app.routes.movies.get_curated_movies")
 def test_curated_sections(mock_curated, section, client):
     mock_curated.return_value = {
