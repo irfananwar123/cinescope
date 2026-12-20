@@ -3,10 +3,12 @@
 
 This replaces the Node-based FTP action because the InfinityFree data socket
 keeps resetting for that client. Python's ftplib already works against this
-host, and this script adds per-file retries, a reconnect on failure, and a
-safe upload order: every asset is uploaded first, and ``index.html`` is
-uploaded last so a failed asset can never point the live site at a missing
-bundle.
+host, and this script adds:
+
+* a remote hash manifest, so only changed files are transferred;
+* per-file retries with a reconnect and backoff;
+* safe ordering: assets and .htaccess first, then index.html, then best-effort static files;
+* a backup/restore of the previous ``index.html`` if the final upload fails.
 
 Required environment variables:
   FTP_SERVER, FTP_USERNAME, FTP_PASSWORD, FTP_SERVER_DIR
@@ -20,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import ftplib
+import hashlib
 import io
+import json
 import os
 import posixpath
 import ssl
@@ -30,9 +34,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 LOCAL_DIR = Path("frontend/dist")
+MANIFEST_NAME = ".cinescope-deploy-manifest.json"
 FORBIDDEN_NAMES = {".env", "package.json", "package-lock.json"}
 FORBIDDEN_SUFFIXES = {".ts", ".tsx", ".py"}
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 5
+CONNECT_ATTEMPTS = 4
+UPLOAD_PAUSE_SECONDS = 1
 
 
 def log(message: str) -> None:
@@ -41,6 +48,10 @@ def log(message: str) -> None:
 
 def error(message: str) -> None:
     print(f"::error::{message}", file=sys.stderr, flush=True)
+
+
+def warning(message: str) -> None:
+    print(f"::warning::{message}", flush=True)
 
 
 @dataclass(frozen=True)
@@ -73,7 +84,7 @@ def load_config() -> Config:
 
 def connect(config: Config) -> ftplib.FTP_TLS:
     last_error: Exception | None = None
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    for attempt in range(1, CONNECT_ATTEMPTS + 1):
         ftp: ftplib.FTP_TLS | None = None
         try:
             ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=90)
@@ -98,8 +109,8 @@ def connect(config: Config) -> ftplib.FTP_TLS:
                     ftp.close()
                 except Exception:
                     pass
-            if attempt < MAX_ATTEMPTS:
-                time.sleep(3 * attempt)
+            if attempt < CONNECT_ATTEMPTS:
+                time.sleep(min(30, 5 * attempt))
     raise RuntimeError(f"Could not connect to the FTPS server: {last_error}")
 
 
@@ -169,15 +180,13 @@ class Session:
                     return None
                 log(f"Download of {relative_path} failed (attempt {attempt}): {exc}")
                 self.close()
-                if attempt == MAX_ATTEMPTS:
-                    return None
-                time.sleep(2 * attempt)
+                if attempt < MAX_ATTEMPTS:
+                    time.sleep(min(30, 5 * attempt))
             except ftplib.all_errors as exc:
                 log(f"Download of {relative_path} failed (attempt {attempt}): {exc}")
                 self.close()
-                if attempt == MAX_ATTEMPTS:
-                    return None
-                time.sleep(2 * attempt)
+                if attempt < MAX_ATTEMPTS:
+                    time.sleep(min(30, 5 * attempt))
         return None
 
     def upload(self, relative_path: str, source: Path | bytes) -> None:
@@ -200,8 +209,16 @@ class Session:
                 log(f"Upload of {relative_path} failed (attempt {attempt}): {exc}")
                 self.close()
                 if attempt < MAX_ATTEMPTS:
-                    time.sleep(2 * attempt)
+                    time.sleep(min(30, 5 * attempt))
         raise RuntimeError(f"Upload of {relative_path} failed after {MAX_ATTEMPTS} attempts: {last_error}")
+
+
+def file_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def collect_files(local_dir: Path) -> list[tuple[str, Path]]:
@@ -223,23 +240,49 @@ def collect_files(local_dir: Path) -> list[tuple[str, Path]]:
     return files
 
 
-def needs_upload(relative: str, local_size: int, remote_size: int | None) -> bool:
-    if relative == "index.html":
-        return True
-    if remote_size is None:
-        return True
-    if relative.startswith("assets/"):
-        return remote_size != local_size
-    return True
+def is_critical(relative: str) -> bool:
+    return relative.startswith("assets/") or relative == ".htaccess"
+
+
+def load_manifest(session: Session) -> dict[str, str]:
+    payload = session.download(MANIFEST_NAME)
+    if not payload:
+        return {}
+    try:
+        data = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        log("Remote deploy manifest is unreadable; falling back to size checks.")
+        return {}
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, dict):
+        return {}
+    return {str(key): value for key, value in files.items() if isinstance(value, str)}
+
+
+def save_manifest(session: Session, manifest: dict[str, str]) -> None:
+    payload = json.dumps(
+        {"version": 1, "files": manifest},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    session.upload(MANIFEST_NAME, payload)
 
 
 def run_dry(config: Config, files: list[tuple[str, Path]]) -> None:
     session = Session(config)
     session.open()
     try:
+        manifest = load_manifest(session)
         for relative, path in files:
-            remote = session.remote_size(relative)
-            action = "UPLOAD" if needs_upload(relative, path.stat().st_size, remote) else "SKIP  "
+            local_hash = file_hash(path)
+            if manifest.get(relative) == local_hash:
+                action = "SKIP  "
+            elif relative == "index.html":
+                action = "UPLOAD"
+            elif relative.startswith("assets/") and relative not in manifest and session.remote_size(relative) == path.stat().st_size:
+                action = "SEED  "
+            else:
+                action = "UPLOAD"
             log(f"WOULD {action} {relative} ({path.stat().st_size} bytes)")
         log("Dry run complete. No files were changed.")
     finally:
@@ -248,33 +291,82 @@ def run_dry(config: Config, files: list[tuple[str, Path]]) -> None:
 
 def run_live(config: Config, files: list[tuple[str, Path]]) -> None:
     session = Session(config)
+    failures: list[tuple[str, Exception]] = []
+    manifest: dict[str, str] = {}
+    manifest_changed = False
+    index_path = next(path for relative, path in files if relative == "index.html")
+
+    def transfer(relative: str, path: Path, best_effort: bool) -> None:
+        nonlocal manifest_changed
+        local_hash = file_hash(path)
+        if manifest.get(relative) == local_hash:
+            log(f"SKIP   {relative} (unchanged)")
+            return
+        if relative.startswith("assets/") and relative not in manifest and session.remote_size(relative) == path.stat().st_size:
+            # Hashed asset names are immutable, so a matching size means the
+            # same file is already on the server. Record it without a transfer.
+            manifest[relative] = local_hash
+            manifest_changed = True
+            log(f"SEED   {relative} (remote size matches; recorded)")
+            return
+        try:
+            session.upload(relative, path)
+        except Exception as exc:
+            if not best_effort:
+                raise
+            failures.append((relative, exc))
+            log(f"WARN   {relative} failed; it will retry on the next deployment: {exc}")
+            return
+        manifest[relative] = local_hash
+        manifest_changed = True
+        log(f"UPLOAD {relative}")
+        time.sleep(UPLOAD_PAUSE_SECONDS)
+
     session.open()
     try:
-        for relative, path in files:
-            if relative == "index.html":
-                continue
-            remote = session.remote_size(relative)
-            if not needs_upload(relative, path.stat().st_size, remote):
-                log(f"SKIP   {relative} (unchanged)")
-                continue
-            session.upload(relative, path)
-            log(f"UPLOAD {relative}")
+        manifest = load_manifest(session)
 
-        index = next(path for relative, path in files if relative == "index.html")
-        previous_index = session.download("index.html")
-        try:
-            session.upload("index.html", index)
-        except Exception:
-            if previous_index is not None:
-                try:
-                    session.upload("index.html", previous_index)
-                    log("Restored the previous index.html after the failed upload.")
-                except Exception as restore_error:
-                    log(f"Could not restore the previous index.html: {restore_error}")
-            raise
-        log("UPLOAD index.html (last)")
+        # Critical files first: if one of these fails, index.html must not change.
+        for relative, path in files:
+            if relative != "index.html" and is_critical(relative):
+                transfer(relative, path, best_effort=False)
+
+        index_hash = file_hash(index_path)
+        if manifest.get("index.html") == index_hash:
+            log("SKIP   index.html (unchanged)")
+        else:
+            previous_index = session.download("index.html")
+            try:
+                session.upload("index.html", index_path)
+            except Exception:
+                if previous_index is not None:
+                    try:
+                        session.upload("index.html", previous_index)
+                        log("Restored the previous index.html after the failed upload.")
+                    except Exception as restore_error:
+                        log(f"Could not restore the previous index.html: {restore_error}")
+                raise
+            manifest["index.html"] = index_hash
+            manifest_changed = True
+            log("UPLOAD index.html (after assets)")
+
+        # Best-effort static files: the app is already updated even if one fails.
+        for relative, path in files:
+            if relative != "index.html" and not is_critical(relative):
+                transfer(relative, path, best_effort=True)
     finally:
+        try:
+            if manifest_changed:
+                save_manifest(session, manifest)
+                log(f"UPDATED {MANIFEST_NAME}")
+        except Exception as exc:
+            log(f"Could not update the deploy manifest; the next run will re-check files: {exc}")
         session.close()
+
+    for relative, exc in failures:
+        warning(f"Non-critical upload failed for {relative}: {exc}")
+    if failures:
+        log("The app entry point was updated. Failed static files will retry on the next deployment.")
 
 
 def main() -> int:

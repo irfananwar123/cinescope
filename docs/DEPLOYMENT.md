@@ -22,14 +22,14 @@ On a push to `main` that changes `frontend/**` or the workflow file, and on manu
 6. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name. The Vite config now **hard-fails** the build if that variable is missing, malformed, or still a placeholder, so a broken bundle cannot be emitted locally or in CI.
 7. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist. It also verifies the built JS contains the configured backend host and no same-origin `/api/...` fetches before any upload is allowed.
 8. Refuses to upload if any `.env`, source, or backend-style file ended up in `dist/`.
-9. Uploads only the contents of `frontend/dist/` over explicit FTPS using `scripts/deploy_ftps.py`. Assets are uploaded first and `index.html` is uploaded last, so a failed asset can never point the live site at a missing bundle. Each file is retried, and the script reconnects after a dropped data socket.
-10. Never deletes remote files. Hashed assets whose remote size already matches are skipped.
+9. Uploads only the contents of `frontend/dist/` over explicit FTPS using `scripts/deploy_ftps.py`. The script keeps a small `.cinescope-deploy-manifest.json` on the server with SHA-256 hashes, so unchanged files are not transferred again. Assets and `.htaccess` are uploaded first, then `index.html`, then the remaining static files. A failed asset therefore never points the live site at a missing bundle, and a later static-file failure cannot block the app update. Each file is retried with backoff, and the script reconnects after a dropped data socket.
+10. Never deletes remote files. A failed non-critical static file (robots, sitemap, manifest) is reported as a warning and retried on the next deployment without blocking the app update.
 11. In dry-run mode, connects read-only and lists what would be uploaded without changing anything.
 12. Writes a success or failure summary to the GitHub Actions run.
 
 The FTPS connection is explicit TLS on port 21 with a certificate-validating SSL context (`ssl.create_default_context()`). InfinityFree supports FTP over Explicit TLS (FTPS), not SFTP. Do not replace this with plain FTP or an unverified certificate context without investigating the certificate error first.
 
-The previous Node-based FTP action was replaced because InfinityFree kept resetting its data socket (`read ECONNRESET (data socket)` / `Server sent FIN packet unexpectedly`). Python's `ftplib` connects successfully to the same host, and the custom script gives per-file retries and a safe upload order.
+The previous Node-based FTP action was replaced because InfinityFree kept resetting its data socket (`read ECONNRESET (data socket)` / `Server sent FIN packet unexpectedly`). Python's `ftplib` connects successfully to the same host, and the custom script gives per-file retries, a hash manifest so repeat deployments transfer almost nothing, and a safe upload order. If the manifest is missing, hashed assets with a matching remote size are recorded without re-uploading them.
 
 The generated `.htaccess` also sends `no-store` headers for `index.html` and long-lived cache headers for hashed assets. This prevents a browser from keeping an old entry point that points at a stale JS bundle, which was one way the `Check VITE_API_BASE_URL` error could appear even after a correct deployment.
 
@@ -114,8 +114,8 @@ If you later want fully unattended deployments, you can remove the required revi
 - Check login, registration, search, details, favorites, watchlist, and history.
 - If you see `Expected a JSON response ... Check VITE_API_BASE_URL`, the deployed bundle was built without the GitHub variable. Re-run the workflow after confirming the variable.
 - If you still see `Invalid curated response from server`, the live bundle is likely stale; check the served JS hash and confirm `frontend/dist` was actually uploaded.
-- If the upload step logs `read ECONNRESET (data socket)` or `Server sent FIN packet unexpectedly`, let the script retry. It reconnects per file and uploads `index.html` only after every asset succeeds, so the live site keeps its previous entry point when an asset fails. If all retries fail, re-run the workflow later rather than changing to plain FTP or disabling certificate validation.
-- The old `.cinescope-ftp-sync-state.json` on the server is no longer used and can be left alone or deleted manually.
+- If the upload step logs `read ECONNRESET (data socket)` or `Server sent FIN packet unexpectedly`, let the script retry. It makes five attempts per file with backoff, reconnects between attempts, and uploads `index.html` only after every asset succeeds, so the live site keeps its previous entry point when an asset fails. If a non-critical file still fails, the run shows a warning and the file retries on the next deployment. If a critical asset fails, re-run the workflow later rather than changing to plain FTP or disabling certificate validation.
+- The old `.cinescope-ftp-sync-state.json` on the server is no longer used and can be left alone or deleted manually. The current deploy state lives in `.cinescope-deploy-manifest.json`; delete it only if you want the next deployment to re-check every file.
 
 ## Verifying the existing Render backend deployment
 
