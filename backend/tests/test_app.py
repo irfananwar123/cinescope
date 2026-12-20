@@ -92,7 +92,18 @@ def test_movie_details(mock_details, client):
     assert response.get_json()["Title"] == "Test"
 
 
-@pytest.mark.parametrize("section", ["picks", "featured", "topRated"])
+def test_curated_catalog_ids_are_valid():
+    import re
+
+    from app.routes.movies import CURATED
+
+    for section, imdb_ids in CURATED.items():
+        assert imdb_ids, f"{section} has no IMDb IDs"
+        assert len(imdb_ids) == len(set(imdb_ids)), f"{section} has duplicate IMDb IDs"
+        assert all(re.fullmatch(r"tt\d{7,10}", imdb_id) for imdb_id in imdb_ids), section
+
+
+@pytest.mark.parametrize("section", ["picks", "featured", "topRated", "animation", "documentary"])
 @patch("app.routes.movies.get_curated_movies")
 def test_curated_sections(mock_curated, section, client):
     mock_curated.return_value = {

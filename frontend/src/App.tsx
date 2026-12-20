@@ -16,6 +16,60 @@ const movieLink = (movie: Movie) =>
   `/movie/${movie.Title?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${movie.imdbID || movie.imdbId}`
 
 const HERO_FALLBACK_ID = 'tt0468569'
+const SITE_URL = 'https://moviees.free.je'
+
+function upsertMeta(attribute: 'name' | 'property', key: string, content: string) {
+  let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`)
+  if (!element) {
+    element = document.createElement('meta')
+    element.setAttribute(attribute, key)
+    document.head.appendChild(element)
+  }
+  element.setAttribute('content', content)
+}
+
+function usePageMeta({ title, description, path = '/', jsonLd }: {
+  title: string
+  description?: string
+  path?: string
+  jsonLd?: Record<string, unknown> | null
+}) {
+  const jsonLdText = jsonLd ? JSON.stringify(jsonLd) : ''
+  useEffect(() => {
+    document.title = title
+    if (description) {
+      upsertMeta('name', 'description', description)
+      upsertMeta('property', 'og:description', description)
+      upsertMeta('name', 'twitter:description', description)
+    }
+    upsertMeta('property', 'og:title', title)
+    upsertMeta('name', 'twitter:title', title)
+    const canonicalUrl = `${SITE_URL}${path}`
+    upsertMeta('property', 'og:url', canonicalUrl)
+
+    let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+    if (!canonical) {
+      canonical = document.createElement('link')
+      canonical.rel = 'canonical'
+      document.head.appendChild(canonical)
+    }
+    canonical.href = canonicalUrl
+
+    const scriptId = 'page-json-ld'
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null
+    if (!jsonLdText) {
+      script?.remove()
+      return
+    }
+    if (!script) {
+      script = document.createElement('script')
+      script.id = scriptId
+      script.type = 'application/ld+json'
+      document.head.appendChild(script)
+    }
+    script.textContent = jsonLdText
+  }, [title, description, path, jsonLdText])
+}
 
 function Brand({ className = 'brand' }: { className?: string }) {
   return (
@@ -30,6 +84,7 @@ function Header() {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [scrolled, setScrolled] = useState(false)
+  const searchInput = useRef<HTMLInputElement | null>(null)
   const navigate = useNavigate()
   const location = useLocation()
   useEffect(() => {
@@ -37,6 +92,22 @@ function Header() {
     updateHeader()
     window.addEventListener('scroll', updateHeader, { passive: true })
     return () => window.removeEventListener('scroll', updateHeader)
+  }, [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const typing = target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault()
+        searchInput.current?.focus()
+      }
+      if (event.key === 'Escape' && document.activeElement === searchInput.current) {
+        setQuery('')
+        searchInput.current?.blur()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -55,9 +126,18 @@ function Header() {
         <Link className={location.pathname === '/search' && location.search.includes('type=movie') ? 'active' : ''} to="/search?type=movie" onClick={() => setOpen(false)}>Movies</Link>
         <Link className={location.pathname === '/search' && location.search.includes('type=series') ? 'active' : ''} to="/search?type=series" onClick={() => setOpen(false)}>TV Series</Link>
       </nav>
-      <form className="searchbar" onSubmit={submit}>
-        <Search size={17} />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search movies" aria-label="Search movies" />
+      <form className="searchbar" onSubmit={submit} role="search">
+        <Search size={17} aria-hidden="true" />
+        <input
+          ref={searchInput}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search movies"
+          aria-label="Search movies"
+          aria-keyshortcuts="/"
+          autoComplete="off"
+        />
+        <kbd className="search-shortcut" aria-hidden="true">/</kbd>
       </form>
       <div className="header-actions">
         {user ? (
@@ -116,13 +196,26 @@ const PosterCard = memo(function PosterCard({ movie, priority = false, rank }: {
 const BROWSE_TAGS = [
   { label: 'Editors’ picks', section: 'picks' },
   { label: 'Action', section: 'action' },
+  { label: 'Adventure', section: 'adventure' },
+  { label: 'Animation', section: 'animation' },
+  { label: 'Biography', section: 'biography' },
   { label: 'Comedy', section: 'comedy' },
+  { label: 'Crime', section: 'crime' },
+  { label: 'Documentary', section: 'documentary' },
+  { label: 'Drama', section: 'drama' },
+  { label: 'Family', section: 'family' },
+  { label: 'Fantasy', section: 'fantasy' },
   { label: 'Horror', section: 'horror' },
-  { label: 'Thriller', section: 'thriller' },
+  { label: 'Mystery', section: 'mystery' },
   { label: 'Romance', section: 'romance' },
   { label: 'Sci-Fi', section: 'scifi' },
+  { label: 'Thriller', section: 'thriller' },
+  { label: 'War', section: 'war' },
+  { label: 'Western', section: 'western' },
   { label: 'Top rated', section: 'topRated' },
 ] as const
+
+const POPULAR_SEARCHES = ['Inception', 'The Dark Knight', 'Interstellar', 'The Godfather', 'Breaking Bad', 'Stranger Things']
 
 function TagRail({ compact = false }: { compact?: boolean }) {
   return (
@@ -132,6 +225,7 @@ function TagRail({ compact = false }: { compact?: boolean }) {
           <h2>{compact ? 'Popular tags' : 'Explore by mood'}</h2>
           <span>One-click curated collections</span>
         </div>
+        <Link className="section-link" to="/browse?tag=picks">Browse all <ChevronRight size={15} aria-hidden="true" /></Link>
       </div>
       <div className="tag-list">
         {BROWSE_TAGS.map((tag) => (
@@ -144,6 +238,27 @@ function TagRail({ compact = false }: { compact?: boolean }) {
   )
 }
 
+const GenreGrid = memo(function GenreGrid() {
+  return (
+    <section className="genre-section" aria-labelledby="genre-heading">
+      <div className="section-heading">
+        <div>
+          <h2 id="genre-heading">Every genre, one place</h2>
+          <span>Movies and TV series across the full catalogue</span>
+        </div>
+      </div>
+      <div className="genre-grid">
+        {BROWSE_TAGS.map((tag) => (
+          <Link className="genre-card" key={tag.section} to={`/browse?tag=${tag.section}`}>
+            <span>{tag.label}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        ))}
+      </div>
+    </section>
+  )
+})
+
 const MovieRow = memo(function MovieRow({ title, section, label, priority = false, ranked = false }: {
   title: string
   section: string
@@ -152,6 +267,7 @@ const MovieRow = memo(function MovieRow({ title, section, label, priority = fals
   ranked?: boolean
 }) {
   const sectionRef = useRef<HTMLElement | null>(null)
+  const rowRef = useRef<HTMLDivElement | null>(null)
   const [movies, setMovies] = useState<Movie[]>([])
   const [shouldLoad, setShouldLoad] = useState(() => priority || !('IntersectionObserver' in window))
   const [loading, setLoading] = useState(true)
@@ -187,10 +303,21 @@ const MovieRow = memo(function MovieRow({ title, section, label, priority = fals
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [section, shouldLoad])
+  const scrollRow = (direction: -1 | 1) => {
+    const element = rowRef.current
+    if (!element) return
+    element.scrollBy({ left: direction * Math.max(element.clientWidth * .8, 240), behavior: 'smooth' })
+  }
   return (
     <section className="movie-section" ref={sectionRef}>
-      <div className="section-heading"><div><h2>{title}</h2>{label && <span>{label}</span>}</div></div>
-      <div className="poster-row">
+      <div className="section-heading">
+        <div><h2>{title}</h2>{label && <span>{label}</span>}</div>
+        <div className="row-controls">
+          <button type="button" className="row-arrow" onClick={() => scrollRow(-1)} aria-label={`Scroll ${title} left`}><ChevronLeft size={18} /></button>
+          <button type="button" className="row-arrow" onClick={() => scrollRow(1)} aria-label={`Scroll ${title} right`}><ChevronRight size={18} /></button>
+        </div>
+      </div>
+      <div className="poster-row" ref={rowRef} tabIndex={0} aria-label={`${title} titles`}>
         {loading || !shouldLoad ? Array.from({ length: 6 }, (_, i) => <div className="poster-card skeleton" key={i}><div /><h3 /><p /></div>) :
           movies.length ? movies.map((movie, index) => (
             <PosterCard
@@ -208,6 +335,11 @@ const MovieRow = memo(function MovieRow({ title, section, label, priority = fals
 })
 
 function Home() {
+  usePageMeta({
+    title: 'CineScope | Discover Movies and TV Series',
+    description: 'Discover movies and TV series, explore IMDb details, and save favourites, watchlists and viewing history with CineScope.',
+    path: '/',
+  })
   const [slides, setSlides] = useState<Movie[]>([])
   const [heroIndex, setHeroIndex] = useState(0)
   const [heroError, setHeroError] = useState('')
@@ -318,6 +450,7 @@ function Home() {
         <MovieRow title="Thriller" section="thriller" label="Edge of your seat" />
         <MovieRow title="Romance" section="romance" label="Love stories" />
         <MovieRow title="Science Fiction" section="scifi" label="Beyond the ordinary" />
+        <GenreGrid />
       </div>
     </main>
   )
@@ -336,13 +469,18 @@ function SearchPage() {
   const [error, setError] = useState('')
   const requestId = useRef(0)
   const navigate = useNavigate()
-  const runSearch = async (nextPage: number, append: boolean) => {
-    if (!query.trim()) return
+  usePageMeta({
+    title: query ? `${query} | CineScope search` : 'Search movies and TV series | CineScope',
+    description: 'Search thousands of movies and TV series by title, release year and type, then explore IMDb ratings and details on CineScope.',
+    path: '/search',
+  })
+  const runSearch = async (nextPage: number, append: boolean, title = query) => {
+    if (!title.trim()) return
     const currentRequest = ++requestId.current
     setLoading(true); setError('')
-    navigate(`/search?q=${encodeURIComponent(query)}&type=${type}&year=${year}`)
+    navigate(`/search?q=${encodeURIComponent(title)}&type=${type}&year=${year}`)
     try {
-      const data = await searchMovies(query, year, type, nextPage)
+      const data = await searchMovies(title, year, type, nextPage)
       if (currentRequest !== requestId.current) return
       setResults((current) => append ? [...current, ...(data.Search || [])] : data.Search || [])
       setTotal(Number(data.totalResults) || 0)
@@ -372,6 +510,19 @@ function SearchPage() {
         <label><span>Type</span><select value={type} onChange={(e) => setType(e.target.value)}><option value="">All</option><option value="movie">Movie</option><option value="series">Series</option></select></label>
         <button className="primary-button" type="submit">Search</button>
       </form>
+      <div className="search-suggestions" aria-label="Popular searches">
+        <span>Popular:</span>
+        {POPULAR_SEARCHES.map((term) => (
+          <button
+            type="button"
+            className="suggestion-chip"
+            key={term}
+            onClick={() => { setQuery(term); void runSearch(1, false, term) }}
+          >
+            {term}
+          </button>
+        ))}
+      </div>
       {error && <div className="error-box">{error}</div>}
       {loading && !results.length ? <div className="results-grid">{Array.from({ length: 10 }, (_, i) => <div className="skeleton-grid" key={i} />)}</div> :
         results.length ? <><p className="result-count">{total} result(s)</p><div className="results-grid">{results.map((movie) => <PosterCard key={movie.imdbID} movie={movie} />)}</div></> :
@@ -385,6 +536,11 @@ function BrowsePage() {
   const location = useLocation()
   const requested = new URLSearchParams(location.search).get('tag') || 'picks'
   const tag = BROWSE_TAGS.find((item) => item.section === requested) ?? BROWSE_TAGS[0]
+  usePageMeta({
+    title: `${tag.label} movies and series | CineScope`,
+    description: `Explore ${tag.label} movies and TV series with posters, IMDb ratings and details on CineScope.`,
+    path: `/browse?tag=${tag.section}`,
+  })
   const [movies, setMovies] = useState<Movie[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -438,9 +594,32 @@ function MovieDetail() {
   const [movie, setMovie] = useState<Movie | null>(null)
   const [error, setError] = useState('')
   const { user } = useAuth()
+  const jsonLd = movie ? {
+    '@context': 'https://schema.org',
+    '@type': movie.Type === 'series' ? 'TVSeries' : 'Movie',
+    name: movie.Title,
+    description: movie.Plot,
+    image: posterUrl(movie),
+    genre: movie.Genre ? movie.Genre.split(', ') : undefined,
+    director: movie.Director ? movie.Director.split(', ').map((name) => ({ '@type': 'Person', name })) : undefined,
+    actor: movie.Actors ? movie.Actors.split(', ').map((name) => ({ '@type': 'Person', name })) : undefined,
+    aggregateRating: movie.imdbRating ? {
+      '@type': 'AggregateRating',
+      ratingValue: movie.imdbRating,
+      bestRating: '10',
+      ratingCount: Number(String(movie.imdbVotes || '').replace(/[^\d]/g, '')) || undefined,
+    } : undefined,
+    sameAs: movie.imdbID ? `https://www.imdb.com/title/${movie.imdbID}/` : undefined,
+  } : null
+  usePageMeta({
+    title: movie ? `${movie.Title} (${movie.Year}) | CineScope` : 'Movie details | CineScope',
+    description: movie?.Plot,
+    path: id ? `/movie/${id}` : '/',
+    jsonLd,
+  })
   useEffect(() => {
     if (!id) { setError('Invalid movie link'); return }
-    getMovie(id).then((data) => { setMovie(data); document.title = `${data.Title} (${data.Year}) | CineScope`; if (user) account.recordHistory(id).catch(() => undefined) }).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load'))
+    getMovie(id).then((data) => { setMovie(data); if (user) account.recordHistory(id).catch(() => undefined) }).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load'))
   }, [id, user])
   const save = async (kind: 'favorites' | 'watchlist') => {
     if (!user) return
@@ -611,9 +790,13 @@ function Footer() {
   return (
     <footer>
       <div className="footer-brand"><Brand /><p>A curated path through cinema.</p></div>
-      <div><h3>Explore</h3><Link to="/search?type=movie">Movies</Link><Link to="/search?type=series">TV Series</Link></div>
+      <div><h3>Explore</h3><Link to="/search?type=movie">Movies</Link><Link to="/search?type=series">TV Series</Link><Link to="/search">Advanced search</Link></div>
+      <div><h3>Genres</h3><Link to="/browse?tag=action">Action</Link><Link to="/browse?tag=comedy">Comedy</Link><Link to="/browse?tag=horror">Horror</Link><Link to="/browse?tag=scifi">Sci-Fi</Link><Link to="/browse?tag=animation">Animation</Link></div>
       <div><h3>CineScope</h3><Link to="/about">About</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="mailto:hello@cinescope.app">Contact</a></div>
-      <p className="copyright">© {new Date().getFullYear()} CineScope</p>
+      <div className="copyright">
+        <span>© {new Date().getFullYear()} CineScope</span>
+        <button type="button" className="back-to-top" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Back to top ↑</button>
+      </div>
     </footer>
   )
 }
