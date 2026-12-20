@@ -645,7 +645,7 @@ function AppFrame() {
         <Route path="/register" element={<AuthPage mode="register" />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/about" element={<main className="inner-page info-page"><h1>About CineScope</h1><p>CineScope is a legal movie discovery platform for exploring films and series through the OMDb database.</p></main>} />
-        <Route path="/privacy" element={<main className="inner-page info-page"><h1>Privacy</h1><p>Account data is stored in MongoDB. OMDb credentials remain on the backend.</p></main>} />
+        <Route path="/privacy" element={<main className="inner-page info-page"><h1>Privacy</h1><p>Account data is stored in MongoDB. OMDb credentials remain on the backend.</p><p>Third-party advertising partners may serve ads and use cookies or similar technologies.</p></main>} />
         <Route path="/terms" element={<main className="inner-page info-page"><h1>Terms</h1><p>CineScope provides discovery information only and does not offer piracy or unauthorised streaming.</p></main>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
