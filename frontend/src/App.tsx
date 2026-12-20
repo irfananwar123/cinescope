@@ -28,11 +28,12 @@ function upsertMeta(attribute: 'name' | 'property', key: string, content: string
   element.setAttribute('content', content)
 }
 
-function usePageMeta({ title, description, path = '/', jsonLd }: {
+function usePageMeta({ title, description, path = '/', jsonLd, noindex = false }: {
   title: string
   description?: string
   path?: string
   jsonLd?: Record<string, unknown> | null
+  noindex?: boolean
 }) {
   const jsonLdText = jsonLd ? JSON.stringify(jsonLd) : ''
   useEffect(() => {
@@ -42,6 +43,7 @@ function usePageMeta({ title, description, path = '/', jsonLd }: {
       upsertMeta('property', 'og:description', description)
       upsertMeta('name', 'twitter:description', description)
     }
+    upsertMeta('name', 'robots', noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large')
     upsertMeta('property', 'og:title', title)
     upsertMeta('name', 'twitter:title', title)
     const canonicalUrl = `${SITE_URL}${path}`
@@ -68,7 +70,33 @@ function usePageMeta({ title, description, path = '/', jsonLd }: {
       document.head.appendChild(script)
     }
     script.textContent = jsonLdText
-  }, [title, description, path, jsonLdText])
+  }, [title, description, path, jsonLdText, noindex])
+}
+
+function breadcrumbList(items: Array<{ label: string; path: string }>) {
+  return {
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: item.label,
+      item: `${SITE_URL}${item.path}`,
+    })),
+  }
+}
+
+function Breadcrumbs({ items }: { items: Array<{ label: string; to?: string }> }) {
+  return (
+    <nav className="breadcrumbs" aria-label="Breadcrumb">
+      <Link to="/">Home</Link>
+      {items.map((item, index) => (
+        <span key={`${item.label}-${index}`}>
+          <ChevronRight size={13} aria-hidden="true" />
+          {item.to ? <Link to={item.to}>{item.label}</Link> : <span aria-current={index === items.length - 1 ? 'page' : undefined}>{item.label}</span>}
+        </span>
+      ))}
+    </nav>
+  )
 }
 
 function Brand({ className = 'brand' }: { className?: string }) {
@@ -217,6 +245,28 @@ const BROWSE_TAGS = [
 
 const POPULAR_SEARCHES = ['Inception', 'The Dark Knight', 'Interstellar', 'The Godfather', 'Breaking Bad', 'Stranger Things']
 
+const GENRE_BLURBS: Record<string, string> = {
+  picks: 'Editor-picked films and series worth starting with tonight.',
+  action: 'Fast chases, big stakes and high-energy blockbusters.',
+  adventure: 'Epic journeys, quests and world-spanning stories.',
+  animation: 'Animated features for every age, from classics to modern favourites.',
+  biography: 'True stories about real people, careers and turning points.',
+  comedy: 'Feel-good laughs, sitcoms and comic classics.',
+  crime: 'Heists, mob dramas, detectives and dark underworlds.',
+  documentary: 'Real-world stories, people and subjects on film.',
+  drama: 'Character-driven stories with emotional weight.',
+  family: 'Titles made for watching together across generations.',
+  fantasy: 'Magic, mythical worlds and larger-than-life adventures.',
+  horror: 'Scares, suspense and supernatural chillers.',
+  mystery: 'Whodunits, puzzles and stories built around secrets.',
+  romance: 'Love stories, relationships and romantic classics.',
+  scifi: 'Space, the future and speculative worlds.',
+  thriller: 'Tense, edge-of-your-seat stories full of twists.',
+  war: 'Conflict, history and the human cost of war.',
+  western: 'Frontier tales, gunslingers and classic Westerns.',
+  topRated: 'The highest-rated titles in the CineScope catalogue.',
+}
+
 function TagRail({ compact = false }: { compact?: boolean }) {
   return (
     <section className={compact ? 'tag-rail compact' : 'tag-rail'} aria-label="Browse by tag">
@@ -258,6 +308,47 @@ const GenreGrid = memo(function GenreGrid() {
     </section>
   )
 })
+
+function GenresPage() {
+  usePageMeta({
+    title: 'All movie and TV genres | CineScope',
+    description: 'Browse every CineScope genre: action, comedy, horror, romance, sci-fi, thriller, animation, documentary, family, fantasy, crime, war, western and more.',
+    path: '/genres',
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@graph': [
+        breadcrumbList([{ label: 'Home', path: '/' }, { label: 'Genres', path: '/genres' }]),
+        {
+          '@type': 'CollectionPage',
+          name: 'All movie and TV genres',
+          url: `${SITE_URL}/genres`,
+          hasPart: BROWSE_TAGS.map((tag) => ({
+            '@type': 'CollectionPage',
+            name: tag.label,
+            url: `${SITE_URL}/browse?tag=${tag.section}`,
+          })),
+        },
+      ],
+    },
+  })
+  return (
+    <main className="inner-page genres-page">
+      <Breadcrumbs items={[{ label: 'Genres' }]} />
+      <span className="eyebrow"><span className="eyebrow-mark">C</span> FULL CATALOGUE</span>
+      <h1>Every genre on CineScope</h1>
+      <p className="hero-plot">Pick a mood and jump straight into a curated collection. Each genre links to movies and TV series with posters, ratings and details.</p>
+      <div className="genre-directory">
+        {BROWSE_TAGS.map((tag) => (
+          <Link className="genre-directory-card" key={tag.section} to={`/browse?tag=${tag.section}`}>
+            <h2>{tag.label}</h2>
+            <p>{GENRE_BLURBS[tag.section]}</p>
+            <span>Explore {tag.label} <ChevronRight size={15} aria-hidden="true" /></span>
+          </Link>
+        ))}
+      </div>
+    </main>
+  )
+}
 
 const MovieRow = memo(function MovieRow({ title, section, label, priority = false, ranked = false }: {
   title: string
@@ -473,6 +564,8 @@ function SearchPage() {
     title: query ? `${query} | CineScope search` : 'Search movies and TV series | CineScope',
     description: 'Search thousands of movies and TV series by title, release year and type, then explore IMDb ratings and details on CineScope.',
     path: '/search',
+    // Search result pages are thin and infinite; keep the base page indexable.
+    noindex: Boolean(query),
   })
   const runSearch = async (nextPage: number, append: boolean, title = query) => {
     if (!title.trim()) return
@@ -536,15 +629,38 @@ function BrowsePage() {
   const location = useLocation()
   const requested = new URLSearchParams(location.search).get('tag') || 'picks'
   const tag = BROWSE_TAGS.find((item) => item.section === requested) ?? BROWSE_TAGS[0]
-  usePageMeta({
-    title: `${tag.label} movies and series | CineScope`,
-    description: `Explore ${tag.label} movies and TV series with posters, IMDb ratings and details on CineScope.`,
-    path: `/browse?tag=${tag.section}`,
-  })
   const [movies, setMovies] = useState<Movie[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
+  const browsePath = `/browse?tag=${tag.section}`
+
+  usePageMeta({
+    title: `${tag.label} movies and series | CineScope`,
+    description: `Explore ${tag.label} movies and TV series with posters, IMDb ratings and details on CineScope.`,
+    path: browsePath,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@graph': [
+        breadcrumbList([
+          { label: 'Home', path: '/' },
+          { label: 'Genres', path: '/genres' },
+          { label: tag.label, path: browsePath },
+        ]),
+        ...(movies.length ? [{
+          '@type': 'ItemList',
+          name: `${tag.label} movies and series`,
+          numberOfItems: movies.length,
+          itemListElement: movies.map((movie, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            name: movie.Title,
+            url: `${SITE_URL}${movieLink(movie)}`,
+          })),
+        }] : []),
+      ],
+    },
+  })
 
   useEffect(() => {
     let active = true
@@ -566,6 +682,7 @@ function BrowsePage() {
 
   return (
     <main className="inner-page">
+      <Breadcrumbs items={[{ label: 'Genres', to: '/genres' }, { label: tag.label }]} />
       <div className="browse-heading">
         <div>
           <span className="eyebrow"><span className="eyebrow-mark">C</span> CURATED COLLECTION</span>
@@ -594,22 +711,37 @@ function MovieDetail() {
   const [movie, setMovie] = useState<Movie | null>(null)
   const [error, setError] = useState('')
   const { user } = useAuth()
+  const relatedGenres = movie?.Genre
+    ? movie.Genre.split(',')
+      .map((genre) => genre.trim())
+      .map((genre) => BROWSE_TAGS.find((tag) => tag.label.toLowerCase() === genre.toLowerCase()))
+      .filter((tag): tag is (typeof BROWSE_TAGS)[number] => Boolean(tag))
+      .slice(0, 4)
+    : []
   const jsonLd = movie ? {
     '@context': 'https://schema.org',
-    '@type': movie.Type === 'series' ? 'TVSeries' : 'Movie',
-    name: movie.Title,
-    description: movie.Plot,
-    image: posterUrl(movie),
-    genre: movie.Genre ? movie.Genre.split(', ') : undefined,
-    director: movie.Director ? movie.Director.split(', ').map((name) => ({ '@type': 'Person', name })) : undefined,
-    actor: movie.Actors ? movie.Actors.split(', ').map((name) => ({ '@type': 'Person', name })) : undefined,
-    aggregateRating: movie.imdbRating ? {
-      '@type': 'AggregateRating',
-      ratingValue: movie.imdbRating,
-      bestRating: '10',
-      ratingCount: Number(String(movie.imdbVotes || '').replace(/[^\d]/g, '')) || undefined,
-    } : undefined,
-    sameAs: movie.imdbID ? `https://www.imdb.com/title/${movie.imdbID}/` : undefined,
+    '@graph': [
+      {
+        '@type': movie.Type === 'series' ? 'TVSeries' : 'Movie',
+        name: movie.Title,
+        description: movie.Plot,
+        image: posterUrl(movie),
+        genre: movie.Genre ? movie.Genre.split(', ') : undefined,
+        director: movie.Director ? movie.Director.split(', ').map((name) => ({ '@type': 'Person', name })) : undefined,
+        actor: movie.Actors ? movie.Actors.split(', ').map((name) => ({ '@type': 'Person', name })) : undefined,
+        aggregateRating: movie.imdbRating ? {
+          '@type': 'AggregateRating',
+          ratingValue: movie.imdbRating,
+          bestRating: '10',
+          ratingCount: Number(String(movie.imdbVotes || '').replace(/[^\d]/g, '')) || undefined,
+        } : undefined,
+        sameAs: movie.imdbID ? `https://www.imdb.com/title/${movie.imdbID}/` : undefined,
+      },
+      breadcrumbList([
+        { label: 'Home', path: '/' },
+        { label: movie.Title || 'Movie', path: id ? `/movie/${id}` : '/' },
+      ]),
+    ],
   } : null
   usePageMeta({
     title: movie ? `${movie.Title} (${movie.Year}) | CineScope` : 'Movie details | CineScope',
@@ -631,6 +763,7 @@ function MovieDetail() {
   if (!movie) return <main className="detail-skeleton" />
   return (
     <main className="detail-page" style={{ backgroundImage: `linear-gradient(90deg, rgba(7,8,12,.98) 5%, rgba(7,8,12,.82) 48%, rgba(7,8,12,.65)), url(${posterUrl(movie)})` }}>
+      <Breadcrumbs items={[{ label: movie.Title || 'Movie' }]} />
       <div className="detail-grid">
         <img className="detail-poster" src={posterUrl(movie)} alt={`${movie.Title} poster`} loading="eager" fetchPriority="high" decoding="async" />
         <div className="detail-copy">
@@ -653,6 +786,16 @@ function MovieDetail() {
             <button className="icon-button" onClick={share} aria-label="Share movie"><Share2 size={18} /></button>
             {movie.imdbID && <a className="secondary-button" href={`https://www.imdb.com/title/${movie.imdbID}/`} target="_blank" rel="noreferrer">View on IMDb</a>}
           </div>
+          {relatedGenres.length > 0 && (
+            <div className="related-genres">
+              <h2>Explore more</h2>
+              <div className="tag-list">
+                {relatedGenres.map((genreTag) => (
+                  <Link className="tag-chip" key={genreTag.section} to={`/browse?tag=${genreTag.section}`}>{genreTag.label}</Link>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </main>
@@ -672,6 +815,12 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const navigate = useNavigate()
   const location = useLocation()
   const state = location.state as { from?: string } | null
+  usePageMeta({
+    title: mode === 'login' ? 'Log in | CineScope' : 'Create your CineScope account',
+    description: 'Save favourites, build a watchlist and keep track of what you want to watch with a free CineScope account.',
+    path: mode === 'login' ? '/login' : '/register',
+    noindex: true,
+  })
   const passwordChecks = [
     password.length >= 12,
     /[a-z]/.test(password),
@@ -743,6 +892,12 @@ function Dashboard() {
   const [favorites, setFavorites] = useState<Movie[]>([])
   const [watchlist, setWatchlist] = useState<Movie[]>([])
   const [history, setHistory] = useState<Movie[]>([])
+  usePageMeta({
+    title: 'Your dashboard | CineScope',
+    description: 'Your CineScope favourites, watchlist and recently viewed titles.',
+    path: '/dashboard',
+    noindex: true,
+  })
   useEffect(() => {
     if (!user) return
     account.favorites().then((data) => setFavorites(data.items)).catch(() => undefined)
@@ -790,7 +945,7 @@ function Footer() {
   return (
     <footer>
       <div className="footer-brand"><Brand /><p>A curated path through cinema.</p></div>
-      <div><h3>Explore</h3><Link to="/search?type=movie">Movies</Link><Link to="/search?type=series">TV Series</Link><Link to="/search">Advanced search</Link></div>
+      <div><h3>Explore</h3><Link to="/search?type=movie">Movies</Link><Link to="/search?type=series">TV Series</Link><Link to="/search">Advanced search</Link><Link to="/genres">All genres</Link></div>
       <div><h3>Genres</h3><Link to="/browse?tag=action">Action</Link><Link to="/browse?tag=comedy">Comedy</Link><Link to="/browse?tag=horror">Horror</Link><Link to="/browse?tag=scifi">Sci-Fi</Link><Link to="/browse?tag=animation">Animation</Link></div>
       <div><h3>CineScope</h3><Link to="/about">About</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="mailto:hello@cinescope.app">Contact</a></div>
       <div className="copyright">
@@ -802,6 +957,7 @@ function Footer() {
 }
 
 function NotFound() {
+  usePageMeta({ title: 'Page not found | CineScope', path: '/404', noindex: true })
   return <main className="inner-page"><h1>Page not found</h1><Link className="primary-button" to="/">Return home</Link></main>
 }
 
@@ -823,6 +979,7 @@ function AppFrame() {
         <Route path="/" element={<Home />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/browse" element={<BrowsePage />} />
+        <Route path="/genres" element={<GenresPage />} />
         <Route path="/movie/:slug" element={<MovieDetail />} />
         <Route path="/login" element={<AuthPage mode="login" />} />
         <Route path="/register" element={<AuthPage mode="register" />} />
