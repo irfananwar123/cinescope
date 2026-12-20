@@ -21,9 +21,10 @@ On a push to `main` that changes `frontend/**` or the workflow file, and on manu
 5. Builds with `npm run build`, passing `VITE_API_BASE_URL` from the GitHub variable of the same name. The Vite config now **hard-fails** the build if that variable is missing, malformed, or still a placeholder, so a broken bundle cannot be emitted locally or in CI.
 6. Confirms `frontend/dist/index.html`, a populated `frontend/dist/assets/`, and `frontend/dist/.htaccess` exist. It also verifies the built JS contains the configured backend host and no same-origin `/api/...` fetches before any upload is allowed.
 7. Refuses to upload if any `.env`, source, or backend-style file ended up in `dist/`.
-8. Uploads only the contents of `frontend/dist/` over explicit FTPS using the pinned `SamKirkland/FTP-Deploy-Action` v4.4.0.
-9. Uses `dangerous-clean-slate: false`, so remote files are not deleted unnecessarily.
-10. Writes a success or failure summary to the GitHub Actions run.
+8. Before a live upload, creates an empty remote sync-state file if one does not already exist. This prevents `read ECONNRESET (data socket)` errors caused by FTP servers that reset the data connection when the deploy action asks for a missing state file.
+9. Uploads only the contents of `frontend/dist/` over explicit FTPS using the pinned `SamKirkland/FTP-Deploy-Action` v4.4.0, and retries once if the first FTPS attempt drops.
+10. Uses `dangerous-clean-slate: false`, so remote files are not deleted unnecessarily.
+11. Writes a success or failure summary to the GitHub Actions run.
 
 The FTPS connection uses `protocol: ftps` (explicit TLS on port 21) and `security: strict` so the server certificate is validated. InfinityFree supports FTP over Explicit TLS (FTPS), not SFTP. Do not replace this with plain FTP or `security: loose` without investigating the certificate error first.
 
@@ -96,6 +97,7 @@ If you later want fully unattended deployments, you can remove the required revi
 - Check login, registration, search, details, favorites, watchlist, and history.
 - If you see `Expected a JSON response ... Check VITE_API_BASE_URL`, the deployed bundle was built without the GitHub variable. Re-run the workflow after confirming the variable.
 - If you still see `Invalid curated response from server`, the live bundle is likely stale; check the served JS hash and confirm `frontend/dist` was actually uploaded.
+- If the workflow fails with `read ECONNRESET (data socket)`, confirm the `Ensure FTP sync state file exists` step ran before the upload. The workflow now creates the state file when missing and retries the upload once. If it still fails, the FTP host may be throttling data connections; re-run the workflow later rather than changing to plain FTP or `security: loose`.
 
 ## Verifying the existing Render backend deployment
 
